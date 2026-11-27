@@ -1,0 +1,109 @@
+"""MQTT entrypoint for the QALB Python edge processor."""
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import sys
+import time
+
+import paho.mqtt.client as mqtt
+
+from processor import EdgeProcessor, MessageValidationError
+
+DEFAULT_BROKER = "broker.hivemq.com"
+DEFAULT_PORT = 1883
+DEFAULT_TOPIC = "qalb/patient/+/ecg"
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("qalb.edge.mqtt")
+
+
+def create_mqtt_client(
+    broker: str = DEFAULT_BROKER,
+    port: int = DEFAULT_PORT,
+    subscribe_topic: str = DEFAULT_TOPIC,
+) -> tuple[mqtt.Client, EdgeProcessor]:
+    """Create and wire a paho-mqtt v2 client with an EdgeProcessor."""
+    client = mqtt.Client(
+        callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+        client_id=f"qalb-edge-{os.getpid()}",
+    )
+    client.reconnect_delay_set(min_delay=1, max_delay=30)
+
+    def publish_clean(topic: str, payload: str) -> None:
+        info = client.publish(topic, payload, qos=0)
+        if info.rc != mqtt.MQTT_ERR_SUCCESS:
+            logger.warning("[MQTT] Publish failed (rc=%s) on %s", info.rc, topic)
+
+    processor = EdgeProcessor(publish_fn=publish_clean)
+
+    def on_connect(c: mqtt.Client, _userdata, _flags, reason_code, _properties) -> None:
+        if reason_code == 0:
+            logger.info("[MQTT] Connected to %s:%d; subscribing to %s", broker, port, subscribe_topic)
+            c.subscribe(subscribe_topic, qos=0)
+        else:
+            logger.error("[MQTT] Connection refused: %s", reason_code)
+
+    def on_disconnect(_c: mqtt.Client, _userdata, _flags, reason_code, _properties) -> None:
+        if reason_code != 0:
+            logger.warning("[MQTT] Unexpected disconnect (rc=%s); paho will reconnect", reason_code)
+        else:
+            logger.info("[MQTT] Disconnected cleanly")
+
+    def on_message(_c: mqtt.Client, _userdata, msg: mqtt.MQTTMessage) -> None:
+        try:
+            result = processor.process_message(msg.payload)
+            if result is not None:
+                logger.info(
+                    "[EDGE] patient=%s seq=%d in_topic=%s -> published %d samples @ %d Hz",
+                    result["patient_id"],
+                    result["seq"],
+                    msg.topic,
+                    len(result["samples"]),
+                    result["fs"],
+                )
+        except MessageValidationError as exc:
+            logger.warning("[EDGE] Dropping invalid message on %s: %s", msg.topic, exc)
+        except Exception:
+            logger.exception("[EDGE] Unexpected error processing message on %s", msg.topic)
+
+    client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
+    client.on_message = on_message
+    return client, processor
+
+
+def main() -> None:
+    broker = os.getenv("MQTT_BROKER", DEFAULT_BROKER)
+    port = int(os.getenv("MQTT_PORT", str(DEFAULT_PORT)))
+    topic = os.getenv("MQTT_TOPIC", DEFAULT_TOPIC)
+
+    client, _ = create_mqtt_client(broker=broker, port=port, subscribe_topic=topic)
+
+    def _shutdown(signum, _frame) -> None:
+        logger.info("[EDGE] Received signal %s, shutting down...", signum)
+        client.disconnect()
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, _shutdown)
+    signal.signal(signal.SIGTERM, _shutdown)
+
+    while True:
+        try:
+            logger.info("[MQTT] Connecting to %s:%d ...", broker, port)
+            client.connect(broker, port, keepalive=60)
+            client.loop_forever()
+            break
+        except KeyboardInterrupt:
+            _shutdown(signal.SIGINT, None)
+        except Exception as exc:
+            logger.error("[MQTT] Connection error (%s); retrying in 5s...", exc)
+            time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

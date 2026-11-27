@@ -1,0 +1,227 @@
+"""Core ECG validation, buffering, and signal cleaning for the QALB edge layer.
+
+Reuses ``qalb_ml.config`` and ``qalb_ml.preprocess`` directly so the edge
+processor and ML pipeline share identical filtering and resampling behavior.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import sys
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+
+# Allow importing qalb_ml from the sibling ml/ directory when not installed as a package.
+_ML_DIR = Path(__file__).resolve().parent.parent / "ml"
+if _ML_DIR.is_dir() and str(_ML_DIR) not in sys.path:
+    sys.path.insert(0, str(_ML_DIR))
+
+from qalb_ml.config import FS  # noqa: E402
+from qalb_ml.preprocess import clean_signal, resample  # noqa: E402
+
+logger = logging.getLogger("qalb.edge")
+
+WIRE_FS = 120
+DEFAULT_BUFFER_SECONDS = 10.0
+# Must exceed odd(0.6 * FS) = 217 so two-stage median baseline removal does not zero-pad.
+MIN_FILTER_SAMPLES = 270
+MIN_FS = 50.0
+MAX_FS = 5000.0
+
+
+class MessageValidationError(ValueError):
+    """Raised when an incoming MQTT ECG payload fails schema validation."""
+
+
+@dataclass(frozen=True)
+class EcgMessage:
+    """Validated incoming ECG batch from a wearable/ESP32 device."""
+
+    patient_id: str
+    device_id: str
+    ts: int
+    fs: float
+    seq: int
+    samples: np.ndarray
+
+
+def _is_real_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+def parse_ecg_message(payload: bytes | str) -> EcgMessage:
+    """Decode and validate a JSON ECG batch message."""
+    try:
+        text = payload.decode("utf-8") if isinstance(payload, (bytes, bytearray)) else payload
+        data = json.loads(text)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MessageValidationError(f"Invalid JSON payload: {exc}") from exc
+
+    if not isinstance(data, dict):
+        raise MessageValidationError("Payload must be a JSON object")
+
+    patient_id = data.get("patient_id")
+    if not isinstance(patient_id, str) or not patient_id.strip():
+        raise MessageValidationError("Missing or invalid 'patient_id'")
+
+    device_id = data.get("device_id")
+    if not isinstance(device_id, str) or not device_id.strip():
+        raise MessageValidationError("Missing or invalid 'device_id'")
+
+    fs = data.get("fs")
+    if not _is_real_number(fs) or not (MIN_FS <= float(fs) <= MAX_FS):
+        raise MessageValidationError(f"Invalid 'fs': expected {MIN_FS}..{MAX_FS}, got {fs!r}")
+
+    seq = data.get("seq")
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0:
+        raise MessageValidationError(f"Invalid 'seq': expected non-negative int, got {seq!r}")
+
+    ts = data.get("ts")
+    if ts is None:
+        ts_val = int(time.time() * 1000)
+    elif _is_real_number(ts) and float(ts) >= 0:
+        ts_val = int(ts)
+    else:
+        raise MessageValidationError(f"Invalid 'ts': {ts!r}")
+
+    raw_samples = data.get("samples")
+    if not isinstance(raw_samples, list) or len(raw_samples) == 0:
+        raise MessageValidationError("Missing or empty 'samples' array")
+
+    for idx, val in enumerate(raw_samples):
+        if not _is_real_number(val):
+            raise MessageValidationError(f"Non-numeric or non-finite sample at index {idx}: {val!r}")
+
+    return EcgMessage(
+        patient_id=patient_id.strip(),
+        device_id=device_id.strip(),
+        ts=ts_val,
+        fs=float(fs),
+        seq=seq,
+        samples=np.asarray(raw_samples, dtype=np.float64),
+    )
+
+
+@dataclass
+class PatientBuffer:
+    """Rolling 360 Hz buffer per patient, retaining raw samples for future ML inference."""
+
+    patient_id: str
+    max_samples: int = int(DEFAULT_BUFFER_SECONDS * FS)
+    samples_360: deque[float] = field(init=False)
+    last_seq: int | None = None
+    total_received: int = 0
+
+    def __post_init__(self) -> None:
+        self.samples_360 = deque(maxlen=self.max_samples)
+
+    def append(self, batch_360: np.ndarray, seq: int) -> int:
+        """Append 360 Hz samples and return the number of skipped sequence numbers (if any)."""
+        dropped = 0
+        if self.last_seq is not None and seq > self.last_seq + 1:
+            dropped = seq - self.last_seq - 1
+            logger.warning(
+                "[BUFFER] patient=%s sequence gap: expected %d, got %d (%d dropped)",
+                self.patient_id,
+                self.last_seq + 1,
+                seq,
+                dropped,
+            )
+        elif self.last_seq is not None and seq <= self.last_seq:
+            logger.warning(
+                "[BUFFER] patient=%s non-monotonic seq=%d (last=%d)",
+                self.patient_id,
+                seq,
+                self.last_seq,
+            )
+
+        self.last_seq = seq
+        self.samples_360.extend(float(x) for x in batch_360)
+        self.total_received += len(batch_360)
+        return dropped
+
+    def raw_window(self, seconds: float | None = None) -> np.ndarray:
+        """Return buffered raw 360 Hz samples (for future ML inference)."""
+        arr = np.asarray(self.samples_360, dtype=np.float64)
+        if seconds is not None:
+            n = max(1, int(round(seconds * FS)))
+            return arr[-n:]
+        return arr
+
+
+class EdgeProcessor:
+    """Validates, buffers, filters, downsamples, and republishes ECG streams."""
+
+    def __init__(
+        self,
+        publish_fn: Callable[[str, str], None],
+        *,
+        buffer_seconds: float = DEFAULT_BUFFER_SECONDS,
+        min_filter_samples: int = MIN_FILTER_SAMPLES,
+        wire_fs: int = WIRE_FS,
+    ) -> None:
+        self.publish_fn = publish_fn
+        self.max_samples = int(round(buffer_seconds * FS))
+        self.min_filter_samples = min_filter_samples
+        self.wire_fs = wire_fs
+        self.buffers: dict[str, PatientBuffer] = {}
+
+    def get_buffer(self, patient_id: str) -> PatientBuffer:
+        buf = self.buffers.get(patient_id)
+        if buf is None:
+            buf = PatientBuffer(patient_id=patient_id, max_samples=self.max_samples)
+            self.buffers[patient_id] = buf
+            logger.info("[BUFFER] Created rolling buffer for patient=%s (max=%d samples @ %d Hz)",
+                        patient_id, self.max_samples, FS)
+        return buf
+
+    def get_inference_window(self, patient_id: str, seconds: float = DEFAULT_BUFFER_SECONDS) -> np.ndarray:
+        """Expose original 360 Hz buffered samples for future ML inference."""
+        buf = self.buffers.get(patient_id)
+        if buf is None:
+            return np.empty(0, dtype=np.float64)
+        return buf.raw_window(seconds=seconds)
+
+    def process_message(self, payload: bytes | str) -> dict[str, Any] | None:
+        """Validate, buffer, clean, downsample to 120 Hz, and publish if buffer is primed."""
+        msg = parse_ecg_message(payload)
+
+        # Normalize incoming stream to 360 Hz if device uses another sampling rate.
+        batch_360 = resample(msg.samples, msg.fs, FS) if abs(msg.fs - FS) >= 1e-9 else msg.samples
+
+        buf = self.get_buffer(msg.patient_id)
+        buf.append(batch_360, msg.seq)
+
+        if len(buf.samples_360) < self.min_filter_samples:
+            logger.info(
+                "[BUFFER] Priming patient=%s (%d/%d samples)",
+                msg.patient_id,
+                len(buf.samples_360),
+                self.min_filter_samples,
+            )
+            return None
+
+        raw_360 = buf.raw_window()
+        clean_360 = clean_signal(raw_360, fs=FS)
+        clean_wire = resample(clean_360, FS, self.wire_fs)
+
+        n_wire_batch = max(1, int(round(len(batch_360) * self.wire_fs / FS)))
+        out_samples = clean_wire[-n_wire_batch:]
+
+        out_payload = {
+            "patient_id": msg.patient_id,
+            "device_id": msg.device_id,
+            "ts": msg.ts,
+            "fs": self.wire_fs,
+            "seq": msg.seq,
+            "samples": [round(float(v), 4) for v in out_samples],
+        }
+        topic = f"qalb/patient/{msg.patient_id}/ecg/clean"
+        self.publish_fn(topic, json.dumps(out_payload))
+        return out_payload
