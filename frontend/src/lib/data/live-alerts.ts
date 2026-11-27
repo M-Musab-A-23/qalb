@@ -63,6 +63,7 @@ function clock(ms: number): string {
 }
 
 export const SOURCE_LABELS: Record<AlertSource, string> = {
+  "live-socket": "Live device",
   "live-replay": "Live replay",
   simulated: "Simulated",
 };

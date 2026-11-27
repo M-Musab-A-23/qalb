@@ -5,16 +5,23 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { TopBar } from "@/components/shell/TopBar";
 import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { getBrokerStatus, getDevicesFor } from "@/lib/data";
+import { getBrokerStatus } from "@/lib/data";
+import { useDevices } from "@/lib/hooks/useBackendData";
 import { BrokerPanel } from "./BrokerPanel";
 import { DeviceCard } from "./DeviceCard";
 
 export function DevicesView() {
   const { user } = useAuth();
-  // The page sits behind AuthGate, so a user is always present here.
   if (!user) return null;
+  return <DevicesContent user={user} />;
+}
 
-  const devices = getDevicesFor(user);
+function DevicesContent({
+  user,
+}: {
+  user: NonNullable<ReturnType<typeof useAuth>["user"]>;
+}) {
+  const { devices, loading, error, isFallback, refresh } = useDevices(user);
   const isClinician = user.role === "clinician";
 
   return (
@@ -23,12 +30,29 @@ export function DevicesView() {
         title="Devices"
         subtitle={
           isClinician
-            ? "Simulated ESP32 nodes publishing ECG over MQTT"
+            ? isFallback
+              ? "Simulated ESP32 nodes (backend offline)"
+              : "ESP32 nodes publishing ECG over MQTT"
             : "The ECG device paired to your account"
         }
-        actions={<Button>Register device</Button>}
+        actions={<Button onClick={refresh}>Refresh</Button>}
       />
-      {devices.length === 0 ? (
+      {error ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-glass)] px-4 py-2.5 text-sm text-[var(--color-text-secondary)]"
+        >
+          <span>{error}</span>
+          <Button variant="secondary" onClick={refresh}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+      {loading && devices.length === 0 ? (
+        <p role="status" className="text-sm text-[var(--color-text-secondary)]">
+          Loading devices...
+        </p>
+      ) : devices.length === 0 ? (
         <GlassCard className="flex max-w-[720px] flex-col items-start gap-3">
           <h2 className="text-xl leading-7 font-semibold text-[var(--color-text-primary)]">
             No device paired

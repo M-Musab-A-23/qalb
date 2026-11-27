@@ -79,6 +79,7 @@ export function useRoster(
         }),
       ];
       feed.connect({
+        patientId: source.patientId,
         record: source.record,
         speed: 1,
         offsetSeconds: source.offsetSeconds,

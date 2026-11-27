@@ -1,0 +1,245 @@
+import type { NewAnalysis, StoredAnalysis } from "./analyses";
+import type { AlertItem, Device, Patient } from "@/lib/mock";
+
+export const DEFAULT_BACKEND_URL = "http://localhost:4000";
+const REQUEST_TIMEOUT_MS = 8000;
+
+export function getBackendUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_BACKEND_URL?.trim();
+  const base = configured || DEFAULT_BACKEND_URL;
+  return base.replace(/\/+$/, "");
+}
+
+export class BackendError extends Error {
+  readonly status: number | null;
+  readonly unavailable: boolean;
+
+  constructor(
+    message: string,
+    options: { status?: number | null; unavailable?: boolean } = {},
+  ) {
+    super(message);
+    this.name = "BackendError";
+    this.status = options.status ?? null;
+    this.unavailable = options.unavailable ?? false;
+  }
+}
+
+export type EcgBatch = {
+  id: number;
+  patientId: string;
+  deviceId: string;
+  ts: number;
+  fs: number;
+  seq: number;
+  samples: number[];
+};
+
+export type BackendAnalysisRecord = {
+  id: string;
+  patientId: string | null;
+  fileName: string;
+  createdAt: string;
+  result: StoredAnalysis["result"];
+  signal: StoredAnalysis["signal"];
+  signalUrl: string | null;
+};
+
+function mapAnalysisRecord(
+  row: BackendAnalysisRecord,
+  fallbackUserId = "",
+): StoredAnalysis {
+  return {
+    id: row.id,
+    userId: row.patientId ?? fallbackUserId,
+    fileName: row.fileName,
+    createdAt: row.createdAt,
+    result: row.result,
+    signal: row.signal ?? null,
+    signalUrl: row.signalUrl ?? null,
+  };
+}
+
+async function requestJson<T>(
+  path: string,
+  init: RequestInit = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<T> {
+  const url = `${getBackendUrl()}${path}`;
+  const controller = init.signal ? null : new AbortController();
+  const timer = controller
+    ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+    : null;
+
+  try {
+    const response = await fetchImpl(url, {
+      ...init,
+      cache: "no-store",
+      signal: init.signal ?? controller?.signal,
+      headers: {
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...init.headers,
+      },
+    });
+
+    if (!response.ok) {
+      let message = `Backend request failed with status ${response.status}`;
+      try {
+        const body = (await response.json()) as { error?: unknown };
+        if (typeof body.error === "string" && body.error.trim()) {
+          message = body.error;
+        }
+      } catch {
+        // Ignore non-JSON error bodies.
+      }
+      throw new BackendError(message, {
+        status: response.status,
+        unavailable: response.status >= 502,
+      });
+    }
+
+    return (await response.json()) as T;
+  } catch (error) {
+    if (error instanceof BackendError) throw error;
+    throw new BackendError("Backend service is unreachable.", {
+      unavailable: true,
+    });
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+export async function fetchPatients(fetchImpl?: typeof fetch): Promise<Patient[]> {
+  const data = await requestJson<{ patients: Patient[] }>("/api/patients", {}, fetchImpl);
+  return data.patients;
+}
+
+export async function fetchPatient(
+  id: string,
+  fetchImpl?: typeof fetch,
+): Promise<Patient> {
+  const data = await requestJson<{ patient: Patient }>(
+    `/api/patients/${encodeURIComponent(id)}`,
+    {},
+    fetchImpl,
+  );
+  return data.patient;
+}
+
+export async function fetchLatestEcg(
+  patientId: string,
+  limit = 20,
+  fetchImpl?: typeof fetch,
+): Promise<EcgBatch[]> {
+  const data = await requestJson<{ batches: EcgBatch[] }>(
+    `/api/patients/${encodeURIComponent(patientId)}/ecg/latest?limit=${limit}`,
+    {},
+    fetchImpl,
+  );
+  return data.batches;
+}
+
+export async function fetchDevices(fetchImpl?: typeof fetch): Promise<Device[]> {
+  const data = await requestJson<{ devices: Device[] }>("/api/devices", {}, fetchImpl);
+  return data.devices;
+}
+
+export async function fetchAlerts(
+  params: { patientId?: string; limit?: number } = {},
+  fetchImpl?: typeof fetch,
+): Promise<AlertItem[]> {
+  const query = new URLSearchParams();
+  if (params.patientId) query.set("patientId", params.patientId);
+  if (params.limit !== undefined) query.set("limit", String(params.limit));
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const data = await requestJson<{ alerts: AlertItem[] }>(
+    `/api/alerts${suffix}`,
+    {},
+    fetchImpl,
+  );
+  return data.alerts;
+}
+
+export async function acknowledgeAlertApi(
+  id: string,
+  fetchImpl?: typeof fetch,
+): Promise<AlertItem> {
+  const data = await requestJson<{ alert: AlertItem }>(
+    `/api/alerts/${encodeURIComponent(id)}/acknowledge`,
+    { method: "PATCH" },
+    fetchImpl,
+  );
+  return data.alert;
+}
+
+export async function fetchAnalysesApi(
+  userId: string,
+  patientId?: string | null,
+  fetchImpl?: typeof fetch,
+): Promise<StoredAnalysis[]> {
+  const query = new URLSearchParams();
+  if (patientId) query.set("patientId", patientId);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const data = await requestJson<{ analyses: BackendAnalysisRecord[] }>(
+    `/api/analyses${suffix}`,
+    {},
+    fetchImpl,
+  );
+  return data.analyses.map((row) => mapAnalysisRecord(row, userId));
+}
+
+export async function fetchAnalysisByIdApi(
+  userId: string,
+  id: string,
+  fetchImpl?: typeof fetch,
+): Promise<StoredAnalysis | null> {
+  try {
+    const data = await requestJson<{ analysis: BackendAnalysisRecord }>(
+      `/api/analyses/${encodeURIComponent(id)}`,
+      {},
+      fetchImpl,
+    );
+    return mapAnalysisRecord(data.analysis, userId);
+  } catch (error) {
+    if (error instanceof BackendError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export async function saveAnalysisApi(
+  userId: string,
+  input: NewAnalysis,
+  patientId?: string | null,
+  fetchImpl?: typeof fetch,
+): Promise<StoredAnalysis> {
+  const data = await requestJson<{ analysis: BackendAnalysisRecord }>(
+    "/api/analyses",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        fileName: input.fileName,
+        patientId: patientId ?? null,
+        result: input.result,
+        signal: input.signal,
+      }),
+    },
+    fetchImpl,
+  );
+  return mapAnalysisRecord(data.analysis, userId);
+}
+
+export async function deleteAnalysisApi(
+  id: string,
+  fetchImpl?: typeof fetch,
+): Promise<void> {
+  try {
+    await requestJson<{ deleted: boolean }>(
+      `/api/analyses/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+      fetchImpl,
+    );
+  } catch (error) {
+    if (error instanceof BackendError && error.status === 404) return;
+    throw error;
+  }
+}

@@ -19,8 +19,8 @@ export type Device = {
   firmware: string;
   /** Signal strength in dBm. */
   signal: number;
-  /** Seconds since the last message was received. */
-  lastMessageSeconds: number;
+  /** Seconds since the last message was received, or null if never seen. */
+  lastMessageSeconds: number | null;
   mqttTopic: string;
   /** Samples per second published by the device. */
   sampleRate: number;
@@ -41,7 +41,7 @@ export type AlertStats = {
 };
 
 /** Where an alert came from. Seeded demo alerts have no source. */
-export type AlertSource = "live-replay" | "simulated";
+export type AlertSource = "live-socket" | "live-replay" | "simulated";
 
 export type AlertItem = {
   id: string;

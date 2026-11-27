@@ -1,21 +1,23 @@
 import { createFallbackFeed } from "./fallback-feed";
 import { createMockFeed } from "./mock-feed";
 import { createReplayFeed } from "./replay-feed";
+import { createSocketFeed } from "./socket-feed";
 import type { FeedKind, LiveFeed } from "./types";
 
 export * from "./types";
 export { FALLBACK_MESSAGE } from "./fallback-feed";
 
 /**
- * - `auto`: replay from the ML service, simulated feed if it is not running
+ * - `auto`: backend Socket.IO if available, otherwise ML replay, then simulated feed
+ * - `socket`: backend Socket.IO only; an unreachable backend shows an unavailable state
  * - `replay`: replay only; an unreachable service shows an unavailable state
  * - `mock`: always the simulated feed
  */
-export type LiveFeedMode = "auto" | "replay" | "mock";
+export type LiveFeedMode = "auto" | "socket" | "replay" | "mock";
 
 export function resolveFeedMode(value: string | undefined): LiveFeedMode {
   const text = value?.trim().toLowerCase();
-  return text === "replay" || text === "mock" ? text : "auto";
+  return text === "socket" || text === "replay" || text === "mock" ? text : "auto";
 }
 
 /** Reads NEXT_PUBLIC_LIVE_FEED, which the build inlines into the browser code. */
@@ -26,6 +28,7 @@ export function configuredFeedMode(): LiveFeedMode {
 export type CreateFeedOptions = {
   mode?: LiveFeedMode;
   /** Replacements for tests. */
+  socket?: LiveFeed;
   replay?: LiveFeed;
   mock?: LiveFeed;
 };
@@ -37,11 +40,25 @@ export type CreateFeedOptions = {
 export function createLiveFeed(options: CreateFeedOptions = {}): LiveFeed {
   const mode = options.mode ?? configuredFeedMode();
   if (mode === "mock") return options.mock ?? createMockFeed();
+  if (mode === "replay") return options.replay ?? createReplayFeed();
+  if (mode === "socket") return options.socket ?? createSocketFeed();
+
   const replay = options.replay ?? createReplayFeed();
-  if (mode === "replay") return replay;
-  return createFallbackFeed(replay, options.mock ?? createMockFeed());
+  const mock = options.mock ?? createMockFeed();
+  if ((options.replay || options.mock) && !options.socket) {
+    return createFallbackFeed(replay, mock);
+  }
+  const socket = options.socket ?? createSocketFeed();
+  return createFallbackFeed(socket, createFallbackFeed(replay, mock));
 }
 
 export function feedLabel(kind: FeedKind): string {
-  return kind === "mock" ? "Simulated feed" : "Live replay";
+  switch (kind) {
+    case "socket":
+      return "Live device";
+    case "mock":
+      return "Simulated feed";
+    case "replay":
+      return "Live replay";
+  }
 }

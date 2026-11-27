@@ -1,17 +1,28 @@
 "use client";
 
 import { useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { TopBar } from "@/components/shell/TopBar";
 import { Button } from "@/components/ui/Button";
 import { FilterTabs, type FilterOption } from "@/components/ui/FilterTabs";
-import { getPatients } from "@/lib/data";
+import { usePatients } from "@/lib/hooks/useBackendData";
 import type { Status } from "@/lib/status";
 import { PatientsTable } from "./PatientsTable";
 
 type Filter = "all" | Status;
 
 export function PatientsView() {
-  const patients = getPatients();
+  const { user } = useAuth();
+  if (!user) return null;
+  return <PatientsContent user={user} />;
+}
+
+function PatientsContent({
+  user,
+}: {
+  user: NonNullable<ReturnType<typeof useAuth>["user"]>;
+}) {
+  const { patients, loading, error, isFallback, refresh } = usePatients(user);
   const [filter, setFilter] = useState<Filter>("all");
 
   const count = (status: Status) =>
@@ -33,16 +44,37 @@ export function PatientsView() {
     <>
       <TopBar
         title="Patients"
-        subtitle={`${patients.length} simulated patients, each replaying a MIT-BIH record`}
-        actions={<Button>Add patient</Button>}
+        subtitle={
+          isFallback
+            ? `${patients.length} simulated patients (backend offline)`
+            : `${patients.length} monitored ${patients.length === 1 ? "patient" : "patients"}`
+        }
+        actions={<Button onClick={refresh}>Refresh</Button>}
       />
+      {error ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-glass)] px-4 py-2.5 text-sm text-[var(--color-text-secondary)]"
+        >
+          <span>{error}</span>
+          <Button variant="secondary" onClick={refresh}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
       <FilterTabs
         label="Filter patients by status"
         options={options}
         value={filter}
         onChange={setFilter}
       />
-      <PatientsTable patients={visible} />
+      {loading && patients.length === 0 ? (
+        <p role="status" className="text-sm text-[var(--color-text-secondary)]">
+          Loading patients...
+        </p>
+      ) : (
+        <PatientsTable patients={visible} />
+      )}
     </>
   );
 }
