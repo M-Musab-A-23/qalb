@@ -11,6 +11,7 @@ export function startMqttSubscriber({
   pool,
   logger = console,
   connectFn = mqtt.connect,
+  onBatchPersisted = null,
 }) {
   const client = connectFn(brokerUrl, {
     clientId: `qalb-backend-${process.pid}`,
@@ -43,6 +44,12 @@ export function startMqttSubscriber({
         logger.log(
           `[mqtt] Stored batch id=${result.batchId} patient=${result.patientId} device=${result.deviceId} seq=${result.seq} samples=${result.sampleCount}`,
         );
+        if (typeof onBatchPersisted === "function") {
+          onBatchPersisted({
+            ...batch,
+            batchId: result.batchId,
+          });
+        }
       } else {
         logger.log(
           `[mqtt] Skipped duplicate batch patient=${result.patientId} device=${result.deviceId} seq=${result.seq}`,
