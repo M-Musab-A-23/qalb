@@ -1,3 +1,30 @@
 # Edge / fog layer
 
-Subscribes to raw ECG, applies band-pass filtering and downsampling, and republishes to `qalb/patient/<id>/ecg/clean`. This is the edge-computing component for CLO 4.
+Python edge processor that subscribes to raw ECG batches from `qalb/patient/+/ecg` on the HiveMQ public broker (`broker.hivemq.com:1883`), validates and buffers 360 Hz samples, reuses `qalb_ml.preprocess` (`clean_signal`, `resample`) for baseline removal + 0.5–40 Hz band-pass filtering, downsamples to 120 Hz for dashboard visualization, and publishes to `qalb/patient/<patient_id>/ecg/clean`.
+
+## Setup
+
+```bash
+cd edge
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## Run
+
+```bash
+python main.py
+```
+
+Optional environment variables:
+- `MQTT_BROKER` (default: `broker.hivemq.com`)
+- `MQTT_PORT` (default: `1883`)
+- `MQTT_TOPIC` (default: `qalb/patient/+/ecg`)
+- `LOG_LEVEL` (default: `INFO`)
+
+## Test
+
+```bash
+pytest
+```
