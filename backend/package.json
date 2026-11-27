@@ -1,0 +1,20 @@
+{
+  "name": "qalb-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QALB Express + PostgreSQL + MQTT + Socket.IO backend (academic prototype)",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "migrate": "node src/db/migrate.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mqtt": "^5.10.4",
+    "pg": "^8.13.3"
+  }
+}

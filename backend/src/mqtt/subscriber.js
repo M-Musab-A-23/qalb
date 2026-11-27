@@ -1,0 +1,68 @@
+import mqtt from "mqtt";
+import { persistCleanEcgBatch } from "./ingest.js";
+import { MessageValidationError, parseCleanEcgMessage } from "./validate.js";
+
+/**
+ * Connect to MQTT broker, subscribe to cleaned ECG batches, validate, and store in PostgreSQL.
+ */
+export function startMqttSubscriber({
+  brokerUrl,
+  topic,
+  pool,
+  logger = console,
+  connectFn = mqtt.connect,
+}) {
+  const client = connectFn(brokerUrl, {
+    clientId: `qalb-backend-${process.pid}`,
+    reconnectPeriod: 3000,
+    connectTimeout: 10_000,
+  });
+
+  client.on("connect", () => {
+    logger.log(`[mqtt] Connected to ${brokerUrl}; subscribing to ${topic}`);
+    client.subscribe(topic, { qos: 0 }, (err) => {
+      if (err) {
+        logger.error(`[mqtt] Subscribe error for ${topic}: ${err.message}`);
+      }
+    });
+  });
+
+  client.on("reconnect", () => {
+    logger.log(`[mqtt] Reconnecting to ${brokerUrl}...`);
+  });
+
+  client.on("error", (err) => {
+    logger.error(`[mqtt] Client error: ${err.message}`);
+  });
+
+  client.on("message", async (receivedTopic, payload) => {
+    try {
+      const batch = parseCleanEcgMessage(payload);
+      const result = await persistCleanEcgBatch(pool, batch, receivedTopic);
+      if (result.inserted) {
+        logger.log(
+          `[mqtt] Stored batch id=${result.batchId} patient=${result.patientId} device=${result.deviceId} seq=${result.seq} samples=${result.sampleCount}`,
+        );
+      } else {
+        logger.log(
+          `[mqtt] Skipped duplicate batch patient=${result.patientId} device=${result.deviceId} seq=${result.seq}`,
+        );
+      }
+    } catch (error) {
+      if (error instanceof MessageValidationError) {
+        logger.warn(`[mqtt] Dropping invalid message on ${receivedTopic}: ${error.message}`);
+      } else {
+        logger.error(`[mqtt] Failed to process message on ${receivedTopic}: ${error.message}`);
+      }
+    }
+  });
+
+  return {
+    client,
+    async close() {
+      await new Promise((resolve) => {
+        client.end(false, {}, () => resolve());
+      });
+    },
+  };
+}
