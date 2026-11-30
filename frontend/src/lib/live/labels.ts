@@ -25,7 +25,9 @@ export function describeConnection(
           connection.kind === "mock"
             ? (connection.message ??
               "Simulated data, not from a device or a recording.")
-            : "Replaying a recorded MIT-BIH test patient.",
+            : connection.kind === "socket"
+              ? "Streaming real-time ECG from connected device."
+              : "Replaying a recorded MIT-BIH test patient.",
       };
     case "connecting":
       return { label: "Connecting", status: "warning", hint: null };
@@ -36,12 +38,19 @@ export function describeConnection(
         hint: connection.message ?? "The live stream was interrupted.",
       };
     case "unavailable":
-      return {
-        label: "ML service not running",
-        status: "critical",
-        hint:
-          "Start it with uvicorn api:app --port 8000 in the ml folder. This page keeps retrying.",
-      };
+      return connection.kind === "socket"
+        ? {
+            label: "Backend not running",
+            status: "critical",
+            hint:
+              "Start the backend server on port 4000. This page keeps retrying.",
+          }
+        : {
+            label: "ML service not running",
+            status: "critical",
+            hint:
+              "Start it with uvicorn api:app --port 8000 in the ml folder. This page keeps retrying.",
+          };
     default:
       return { label: "Not connected", status: null, hint: null };
   }
@@ -53,6 +62,9 @@ export function traceNote(
   record: string,
   agreement: { agreed: number; compared: number },
 ): string {
+  if (kind === "socket") {
+    return "Live 120 Hz cleaned ECG stream from the backend over Socket.IO.";
+  }
   if (kind === "mock") {
     return "Simulated ECG made in the browser because the ML service is not running. It is not a recording and not a model result.";
   }
@@ -67,6 +79,7 @@ export function sourceSubtitle(
   kind: FeedConnection["kind"],
   record: string,
 ): string {
+  if (kind === "socket") return "live device stream";
   return kind === "mock"
     ? "simulated ECG"
     : `replay of MIT-BIH record ${record}`;

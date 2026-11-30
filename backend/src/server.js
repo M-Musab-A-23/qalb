@@ -1,26 +1,38 @@
+import http from "node:http";
 import { loadConfig } from "./config.js";
 import { createApp } from "./app.js";
 import { createPool } from "./db/pool.js";
 import { startMqttSubscriber } from "./mqtt/subscriber.js";
+import { createSocketGateway } from "./realtime/socket.js";
 
 const config = loadConfig();
 const pool = createPool(config.databaseUrl);
-const app = createApp({ pool, corsOrigin: config.corsOrigin });
+const httpServer = http.createServer();
+const realtime = createSocketGateway(httpServer, { corsOrigin: config.corsOrigin });
+const app = createApp({ pool, corsOrigin: config.corsOrigin, realtime });
+
+httpServer.on("request", app);
 
 const mqttSub = startMqttSubscriber({
   brokerUrl: config.mqttBrokerUrl,
   topic: config.mqttTopicEcgClean,
   pool,
+  onBatchPersisted: (persisted) => realtime.emitEcgBatch(persisted),
 });
 
-const server = app.listen(config.port, () => {
+httpServer.listen(config.port, () => {
   console.log(`[backend] Listening on http://localhost:${config.port}`);
 });
 
+let shuttingDown = false;
+
 async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log(`[backend] Received ${signal}, shutting down...`);
-  server.close(async () => {
+  httpServer.close(async () => {
     await mqttSub.close();
+    await realtime.close();
     await pool.end();
     process.exit(0);
   });

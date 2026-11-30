@@ -1,19 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { TopBar } from "@/components/shell/TopBar";
 import { Button } from "@/components/ui/Button";
 import { FilterTabs, type FilterOption } from "@/components/ui/FilterTabs";
 import { VitalsTile } from "@/components/ui/VitalsTile";
 import { downloadText, toCsv } from "@/lib/csv";
-import {
-  acknowledgeAllLiveAlerts,
-  acknowledgeLiveAlert,
-  getAlertStats,
-  getAlerts,
-  SOURCE_LABELS,
-} from "@/lib/data";
-import { useLiveAlerts } from "@/lib/hooks/useAlerts";
+import { getAlertStats, SOURCE_LABELS } from "@/lib/data";
+import { useBackendAlerts } from "@/lib/hooks/useBackendData";
 import { AlertsTable } from "./AlertsTable";
 
 type Filter = "all" | "open" | "acknowledged";
@@ -25,29 +20,20 @@ const options: FilterOption<Filter>[] = [
 ];
 
 export function AlertsView() {
-  const [seeded, setSeeded] = useState(getAlerts);
-  const live = useLiveAlerts();
+  const { user } = useAuth();
+  if (!user) return null;
+  return <AlertsContent user={user} />;
+}
+
+function AlertsContent({
+  user,
+}: {
+  user: NonNullable<ReturnType<typeof useAuth>["user"]>;
+}) {
+  const { alerts, loading, error, acknowledge, acknowledgeAll, refresh } =
+    useBackendAlerts(user);
   const [filter, setFilter] = useState<Filter>("all");
-  // Alerts raised by the live feed this session come first.
-  const alerts = [...live, ...seeded];
   const stats = getAlertStats(alerts);
-
-  function acknowledge(id: string) {
-    if (live.some((alert) => alert.id === id)) {
-      acknowledgeLiveAlert(id);
-      return;
-    }
-    setSeeded((list) =>
-      list.map((alert) =>
-        alert.id === id ? { ...alert, acknowledged: true } : alert,
-      ),
-    );
-  }
-
-  function acknowledgeAll() {
-    acknowledgeAllLiveAlerts();
-    setSeeded((list) => list.map((alert) => ({ ...alert, acknowledged: true })));
-  }
 
   function exportCsv() {
     const csv = toCsv(
@@ -58,7 +44,7 @@ export function AlertsView() {
         alert.patientId,
         alert.deviceId,
         alert.detail,
-        alert.source ? SOURCE_LABELS[alert.source] : "Seeded",
+        alert.source ? SOURCE_LABELS[alert.source] : "Backend",
         alert.acknowledged ? "yes" : "no",
       ]),
     );
@@ -83,10 +69,21 @@ export function AlertsView() {
             <Button variant="secondary" onClick={exportCsv}>
               Export CSV
             </Button>
-            <Button onClick={acknowledgeAll}>Acknowledge all</Button>
+            <Button onClick={() => void acknowledgeAll()}>Acknowledge all</Button>
           </>
         }
       />
+      {error ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-glass)] px-4 py-2.5 text-sm text-[var(--color-text-secondary)]"
+        >
+          <span>{error}</span>
+          <Button variant="secondary" onClick={refresh}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
         <VitalsTile
           glass
@@ -116,7 +113,13 @@ export function AlertsView() {
         value={filter}
         onChange={setFilter}
       />
-      <AlertsTable alerts={visible} onAcknowledge={acknowledge} />
+      {loading && alerts.length === 0 ? (
+        <p role="status" className="text-sm text-[var(--color-text-secondary)]">
+          Loading alerts...
+        </p>
+      ) : (
+        <AlertsTable alerts={visible} onAcknowledge={(id) => void acknowledge(id)} />
+      )}
     </>
   );
 }

@@ -20,6 +20,7 @@ export const TRACE_SECONDS = 12;
 const TRACE_FS = 120;
 
 export type MonitorOptions = {
+  patientId?: string;
   record: string;
   speed: LiveSpeed;
   /** Where the replay starts in the record, in seconds. */
@@ -60,7 +61,7 @@ const IDLE: FeedConnection = {
  * without re-rendering; beats, alerts and status update the cards.
  */
 export function useLiveMonitor(options: MonitorOptions): Monitor {
-  const { record, speed, offsetSeconds, paused } = options;
+  const { patientId, record, speed, offsetSeconds, paused } = options;
   const [trace] = useState(() => new RollingTrace(TRACE_SECONDS, TRACE_FS));
   const [state, dispatch] = useReducer(reducer, undefined, initialMonitorState);
   const [connection, setConnection] = useState<FeedConnection>(IDLE);
@@ -105,12 +106,12 @@ export function useLiveMonitor(options: MonitorOptions): Monitor {
       feed.onStatus((event) => dispatch({ type: "event", event })),
     ];
 
-    feed.connect({ record, speed, offsetSeconds: startAt });
+    feed.connect({ patientId, record, speed, offsetSeconds: startAt });
     return () => {
       off.forEach((unsubscribe) => unsubscribe());
       feed.disconnect();
     };
-  }, [record, speed, offsetSeconds, paused, trace]);
+  }, [patientId, record, speed, offsetSeconds, paused, trace]);
 
   return {
     connection: paused ? { ...IDLE, kind: connection.kind } : connection,

@@ -62,8 +62,9 @@ export type LiveStatus = {
 
 export type LiveEvent = LiveSamples | LiveBeats | LiveAlert | LiveStatus;
 
-/** What a feed should show. A real device feed would ignore `record`, `speed` and `offsetSeconds`. */
+/** What a feed should show. A real device feed uses `patientId` and ignores `record`, `speed` and `offsetSeconds`. */
 export type LiveTarget = {
+  patientId?: string;
   record: string;
   speed: LiveSpeed;
   /** Where in the record to start, in seconds. */
@@ -72,7 +73,7 @@ export type LiveTarget = {
   samples?: boolean;
 };
 
-export type FeedKind = "replay" | "mock";
+export type FeedKind = "socket" | "replay" | "mock";
 
 export type ConnectionState =
   | "idle"

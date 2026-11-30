@@ -35,7 +35,7 @@ export type Phase =
 const FALLBACK_SAMPLE: SampleId = "ventricular";
 
 /** Everything the Analyze page does: choose, validate, upload, analyse, save. */
-export function useAnalyzeFlow(userId: string) {
+export function useAnalyzeFlow(userId: string, patientId?: string | null) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [selection, setSelection] = useState<UploadSelection | null>(null);
   const [selectionError, setSelectionError] = useState<string>();
@@ -85,7 +85,7 @@ export function useAnalyzeFlow(userId: string) {
         const fileName = result.input.filename ?? selectionLabel(chosen);
         const shown: Shown = { fileName, result, signal, offline: false, saved: false };
         try {
-          await saveAnalysis(userId, { fileName, result, signal });
+          await saveAnalysis(userId, { fileName, result, signal }, patientId);
           shown.saved = true;
         } catch (caught) {
           shown.saveError =
@@ -105,7 +105,7 @@ export function useAnalyzeFlow(userId: string) {
         }
       }
     },
-    [userId],
+    [userId, patientId],
   );
 
   const analyse = useCallback(() => {

@@ -1,0 +1,140 @@
+import express from "express";
+import { DISCLAIMER } from "../config.js";
+import {
+  ApiError,
+  asyncHandler,
+  formatClockTime,
+  parsePositiveInt,
+} from "./utils.js";
+
+const VALID_SEVERITIES = new Set(["normal", "warning", "critical"]);
+const FRONTEND_ALERT_SOURCES = new Set(["live-replay", "simulated"]);
+
+function mapAlertRow(row) {
+  return {
+    id: row.id,
+    severity: row.severity,
+    title: row.title,
+    patientId: row.patient_id,
+    detail: row.detail ?? "",
+    note: row.note ?? "",
+    deviceId: row.device_id ?? "",
+    time: formatClockTime(row.created_at) ?? "00:00:00",
+    acknowledged: Boolean(row.acknowledged),
+    ...(FRONTEND_ALERT_SOURCES.has(row.source) ? { source: row.source } : {}),
+  };
+}
+
+export function createAlertsRouter(pool, { realtime = null } = {}) {
+  const router = express.Router();
+
+  // GET /api/alerts?patientId=&severity=&acknowledged=&limit=
+  router.get(
+    "/",
+    asyncHandler(async (req, res) => {
+      const conditions = [];
+      const params = [];
+
+      if (req.query.patientId !== undefined && req.query.patientId !== "") {
+        params.push(String(req.query.patientId).trim());
+        conditions.push(`patient_id = $${params.length}`);
+      }
+
+      if (req.query.severity !== undefined && req.query.severity !== "") {
+        const severity = String(req.query.severity).trim();
+        if (!VALID_SEVERITIES.has(severity)) {
+          throw new ApiError(400, "Invalid severity: expected normal, warning, or critical");
+        }
+        params.push(severity);
+        conditions.push(`severity = $${params.length}`);
+      }
+
+      if (req.query.acknowledged !== undefined && req.query.acknowledged !== "") {
+        const raw = String(req.query.acknowledged).trim().toLowerCase();
+        if (raw !== "true" && raw !== "false") {
+          throw new ApiError(400, "Invalid acknowledged: expected true or false");
+        }
+        params.push(raw === "true");
+        conditions.push(`acknowledged = $${params.length}`);
+      }
+
+      const limit = parsePositiveInt(req.query.limit, "limit", {
+        defaultValue: 100,
+        max: 500,
+      });
+      params.push(limit);
+
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const result = await pool.query(
+        `
+        SELECT
+          id,
+          patient_id,
+          device_id,
+          alert_type,
+          severity,
+          confidence,
+          title,
+          detail,
+          note,
+          source,
+          acknowledged,
+          created_at
+        FROM alerts
+        ${whereClause}
+        ORDER BY created_at DESC, id DESC
+        LIMIT $${params.length}
+        `,
+        params,
+      );
+
+      res.json({
+        alerts: result.rows.map(mapAlertRow),
+        disclaimer: DISCLAIMER,
+      });
+    }),
+  );
+
+  // PATCH /api/alerts/:id/acknowledge
+  router.patch(
+    "/:id/acknowledge",
+    asyncHandler(async (req, res) => {
+      const alertId = req.params.id.trim();
+      const result = await pool.query(
+        `
+        UPDATE alerts
+        SET acknowledged = TRUE
+        WHERE id = $1
+        RETURNING
+          id,
+          patient_id,
+          device_id,
+          alert_type,
+          severity,
+          confidence,
+          title,
+          detail,
+          note,
+          source,
+          acknowledged,
+          created_at
+        `,
+        [alertId],
+      );
+
+      if (result.rowCount === 0) {
+        throw new ApiError(404, `Alert '${alertId}' not found`);
+      }
+
+      const alert = mapAlertRow(result.rows[0]);
+      realtime?.emitAlertAcknowledged?.(alert);
+
+      res.json({
+        alert,
+        disclaimer: DISCLAIMER,
+      });
+    }),
+  );
+
+  return router;
+}

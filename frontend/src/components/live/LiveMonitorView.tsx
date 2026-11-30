@@ -12,13 +12,11 @@ import { TopBar } from "@/components/shell/TopBar";
 import { AlertBanner } from "@/components/ui/AlertBanner";
 import { DeviceChip } from "@/components/ui/DeviceChip";
 import {
-  acknowledgeLiveAlert,
-  getDevicesFor,
-  getPatientsFor,
   recordLiveAlert,
+  type AlertSource,
   type Device,
 } from "@/lib/data";
-import { useAlertsFor } from "@/lib/hooks/useAlerts";
+import { useBackendAlerts, useDevices, usePatients } from "@/lib/hooks/useBackendData";
 import { useLiveMonitor } from "@/lib/hooks/useLiveMonitor";
 import { useRoster, type RosterSource } from "@/lib/hooks/useRoster";
 import {
@@ -47,9 +45,9 @@ export function LiveMonitorView() {
 
 function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"]> }) {
   const isClinician = user.role === "clinician";
-  const patients = getPatientsFor(user);
-  const devices = getDevicesFor(user);
-  const alerts = useAlertsFor(user);
+  const { patients } = usePatients(user);
+  const { devices } = useDevices(user);
+  const { alerts, acknowledge } = useBackendAlerts(user);
   const hasStream = isClinician || devices.length > 0;
 
   const [openId, setOpenId] = useState<string | null>(null);
@@ -68,7 +66,10 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
   const offsetSeconds = picked ? 0 : assignment.offsetSeconds;
   const deviceId = devices.find((d) => d.patientId === activeId)?.id ?? assignment.deviceId;
 
-  const sourceOf = (kind: FeedKind) => (kind === "mock" ? "simulated" : "live-replay");
+  const sourceOf = (kind: FeedKind): AlertSource => {
+    if (kind === "socket") return "live-socket";
+    return kind === "mock" ? "simulated" : "live-replay";
+  };
 
   const onAlert = useCallback(
     (alert: LiveAlert, kind: FeedKind) => {
@@ -85,6 +86,7 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
   );
 
   const monitor = useLiveMonitor({
+    patientId: activeId ?? undefined,
     record,
     speed,
     offsetSeconds,
@@ -100,16 +102,14 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
             const device: Device | undefined = devices.find((d) => d.patientId === patient.id);
             return {
               patientId: patient.id,
-              deviceId: patient.deviceId,
+              deviceId: patient.deviceId || device?.id || "",
               record: mapped?.record ?? "100",
               offsetSeconds: mapped?.offsetSeconds ?? 0,
               online: device?.connected ?? false,
             };
           })
         : [],
-    // patients and devices come from static data scoped by role.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isClinician, user.id],
+    [isClinician, patients, devices],
   );
 
   const roster = useRoster(rosterSources, activeId, (source, alert, kind) => {
@@ -181,7 +181,7 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
           description={`Patient ${banner.patientId} · ${banner.detail.toLowerCase()}, ${banner.time}`}
           onAcknowledge={() => {
             setDismissed((ids) => [...ids, banner.id]);
-            if (banner.source) acknowledgeLiveAlert(banner.id);
+            void acknowledge(banner.id);
           }}
         />
       ) : null}
