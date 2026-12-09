@@ -19,6 +19,8 @@ export function loadConfig(env = process.env) {
     mqttBrokerUrl: env.MQTT_BROKER_URL ?? "mqtt://broker.hivemq.com:1883",
     mqttTopicEcgClean:
       env.MQTT_TOPIC_ECG_CLEAN ?? "qalb/patient/+/ecg/clean",
+    mqttTopicMlResults:
+      env.MQTT_TOPIC_ML_RESULTS ?? "qalb/patient/+/ml/results",
     mlApiUrl: env.ML_API_URL ?? "http://localhost:8000",
   };
 }

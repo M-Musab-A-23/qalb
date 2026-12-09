@@ -9,11 +9,13 @@ import time
 
 import paho.mqtt.client as mqtt
 
+from ml_client import create_ml_infer_fn
 from processor import EdgeProcessor, MessageValidationError
 
 DEFAULT_BROKER = "broker.hivemq.com"
 DEFAULT_PORT = 1883
 DEFAULT_TOPIC = "qalb/patient/+/ecg"
+DEFAULT_ML_API_URL = "http://localhost:8000"
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -26,6 +28,7 @@ def create_mqtt_client(
     broker: str = DEFAULT_BROKER,
     port: int = DEFAULT_PORT,
     subscribe_topic: str = DEFAULT_TOPIC,
+    ml_api_url: str | None = None,
 ) -> tuple[mqtt.Client, EdgeProcessor]:
     """Create and wire a paho-mqtt v2 client with an EdgeProcessor."""
     client = mqtt.Client(
@@ -39,7 +42,8 @@ def create_mqtt_client(
         if info.rc != mqtt.MQTT_ERR_SUCCESS:
             logger.warning("[MQTT] Publish failed (rc=%s) on %s", info.rc, topic)
 
-    processor = EdgeProcessor(publish_fn=publish_clean)
+    ml_infer_fn = create_ml_infer_fn(ml_api_url) if ml_api_url else None
+    processor = EdgeProcessor(publish_fn=publish_clean, ml_infer_fn=ml_infer_fn)
 
     def on_connect(c: mqtt.Client, _userdata, _flags, reason_code, _properties) -> None:
         if reason_code == 0:
@@ -81,8 +85,20 @@ def main() -> None:
     broker = os.getenv("MQTT_BROKER", DEFAULT_BROKER)
     port = int(os.getenv("MQTT_PORT", str(DEFAULT_PORT)))
     topic = os.getenv("MQTT_TOPIC", DEFAULT_TOPIC)
+    ml_enabled = os.getenv("ML_ENABLED", "true").strip().lower() not in {"0", "false", "no"}
+    ml_api_url = os.getenv("ML_API_URL", DEFAULT_ML_API_URL).strip() if ml_enabled else None
 
-    client, _ = create_mqtt_client(broker=broker, port=port, subscribe_topic=topic)
+    if ml_api_url:
+        logger.info("[EDGE] Live ML forwarding enabled -> %s/analyze-samples", ml_api_url.rstrip("/"))
+    else:
+        logger.info("[EDGE] Live ML forwarding disabled")
+
+    client, _ = create_mqtt_client(
+        broker=broker,
+        port=port,
+        subscribe_topic=topic,
+        ml_api_url=ml_api_url or None,
+    )
 
     def _shutdown(signum, _frame) -> None:
         logger.info("[EDGE] Received signal %s, shutting down...", signum)

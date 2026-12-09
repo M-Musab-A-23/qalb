@@ -76,3 +76,57 @@ def test_wfdb_upload(client):
              "header": ("100.hea", (RAW_DIR / "100.hea").read_bytes())}
     r = client.post("/analyze", files=files, data={"fs": "360"})
     assert r.status_code == 200 and r.json()["input"]["layout"] == "wfdb"
+
+
+@pytest.fixture
+def samples_client():
+    if not api.MODEL_PATH.exists():
+        pytest.skip("committed model weights not present")
+    predict.load_model.cache_clear()
+    yield TestClient(api.app)
+    predict.load_model.cache_clear()
+
+
+def test_analyze_samples_valid(samples_client):
+    sig = synthetic_ecg(10).tolist()
+    r = samples_client.post("/analyze-samples", json={"samples": sig, "fs": 360})
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["beats"]) > 0
+    assert body["rhythm"]["mean_hr_bpm"] is not None
+    assert body["quality"]["score"] > 0.6
+    assert "not a medical device" in body["disclaimer"]
+
+
+def test_analyze_samples_other_fs(samples_client):
+    sig = synthetic_ecg(10)[::2].tolist()
+    r = samples_client.post("/analyze-samples", json={"samples": sig, "fs": 180})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["sampling_rate_in"] == 180
+
+
+@pytest.mark.parametrize("payload", [
+    {"samples": [], "fs": 360},
+    {"samples": synthetic_ecg(2).tolist(), "fs": 360},
+    {"samples": synthetic_ecg(10).tolist(), "fs": 10},
+    {"samples": synthetic_ecg(10).tolist(), "fs": 10000},
+])
+def test_analyze_samples_rejects_invalid(samples_client, payload):
+    r = samples_client.post("/analyze-samples", json=payload)
+    assert r.status_code == 422
+
+
+def test_analyze_samples_rejects_non_finite(samples_client):
+    r = samples_client.post(
+        "/analyze-samples",
+        content='{"samples": [0.1, NaN, 0.2], "fs": 360}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 422
+
+
+def test_analyze_samples_missing_model(samples_client, monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "MODEL_PATH", tmp_path / "missing.joblib")
+    r = samples_client.post("/analyze-samples", json={"samples": synthetic_ecg(5).tolist(), "fs": 360})
+    assert r.status_code == 503

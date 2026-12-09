@@ -261,3 +261,148 @@ test("PATCH /api/alerts/:id/acknowledge broadcasts alert:acknowledged to patient
     { pool: fakePool },
   );
 });
+
+test("MQTT ml/results persists alerts and broadcasts status, beats, and alert to patient and clinician rooms", async () => {
+  const fakePool = {
+    async connect() {
+      return {
+        async query(sql, params = []) {
+          if (sql.includes("INSERT INTO alerts")) {
+            return {
+              rowCount: 1,
+              rows: [
+                {
+                  id: params[0],
+                  patient_id: params[1],
+                  device_id: params[2],
+                  alert_type: params[3],
+                  severity: params[4],
+                  confidence: params[5],
+                  title: params[6],
+                  detail: params[7],
+                  note: params[8],
+                  source: "mqtt-edge",
+                  acknowledged: false,
+                  created_at: new Date("2026-12-09T12:00:00.000Z"),
+                },
+              ],
+            };
+          }
+          return { rowCount: 1, rows: [] };
+        },
+        release() {},
+      };
+    },
+  };
+
+  class FakeMqttClient extends EventEmitter {
+    subscriptions = [];
+    subscribe(topic, _opts, cb) {
+      this.subscriptions.push(topic);
+      cb?.(null);
+    }
+    end(_force, _opts, cb) {
+      cb?.();
+    }
+  }
+
+  const fakeMqtt = new FakeMqttClient();
+
+  await withRealtimeServer(async ({ url, realtime, logger }) => {
+    const mqttSub = startMqttSubscriber({
+      brokerUrl: "mqtt://fake:1883",
+      topic: "qalb/patient/+/ecg/clean",
+      mlResultsTopic: "qalb/patient/+/ml/results",
+      pool: fakePool,
+      logger,
+      connectFn: () => fakeMqtt,
+      onBatchPersisted: (batch) => realtime.emitEcgBatch(batch),
+      onMlResultsPersisted: (res) => realtime.emitMlResults(res),
+    });
+
+    const p42Client = createClient(url, {
+      transports: ["websocket"],
+      auth: { patientId: "P-0042" },
+    });
+    const p31Client = createClient(url, {
+      transports: ["websocket"],
+      auth: { patientId: "P-0031" },
+    });
+    const clinicianClient = createClient(url, {
+      transports: ["websocket"],
+      auth: { role: "clinician" },
+    });
+
+    try {
+      await Promise.all([
+        waitForEvent(p42Client, "connect"),
+        waitForEvent(p31Client, "connect"),
+        waitForEvent(clinicianClient, "connect"),
+      ]);
+      fakeMqtt.emit("connect");
+      assert.deepEqual(fakeMqtt.subscriptions, [
+        "qalb/patient/+/ecg/clean",
+        "qalb/patient/+/ml/results",
+      ]);
+
+      let p31AlertCount = 0;
+      p31Client.on("alert", () => {
+        p31AlertCount += 1;
+      });
+
+      const statusPromise = waitForEvent(p42Client, "status");
+      const beatsPromise = waitForEvent(p42Client, "beats");
+      const patientAlertPromise = waitForEvent(p42Client, "alert");
+      const clinicianAlertPromise = waitForEvent(clinicianClient, "alert");
+
+      const payload = Buffer.from(
+        JSON.stringify({
+          patient_id: "P-0042",
+          device_id: "ESP32-01",
+          ts: 1730000004000,
+          rhythm: { n_beats: 4, mean_hr_bpm: 78.2, rhythm: "irregular" },
+          quality: { score: 0.89 },
+          beats: [{ sample: 360, time_s: 1.0, class: "V", confidence: 0.94 }],
+          alerts: [
+            {
+              type: "ventricular_run",
+              severity: "high",
+              confidence: 0.94,
+              message: "3 consecutive ventricular beats",
+            },
+          ],
+          warnings: [],
+        }),
+      );
+
+      fakeMqtt.emit("message", "qalb/patient/P-0042/ml/results", payload);
+
+      const [statusEvt, beatsEvt, patientAlert, clinicianAlert] = await Promise.all([
+        statusPromise,
+        beatsPromise,
+        patientAlertPromise,
+        clinicianAlertPromise,
+      ]);
+
+      assert.equal(statusEvt.heartRate, 78);
+      assert.equal(statusEvt.rhythm, "irregular");
+      assert.equal(statusEvt.quality, 0.89);
+      assert.equal(statusEvt.nBeats, 4);
+
+      assert.deepEqual(beatsEvt.beats, [
+        { t: 1.0, recordT: 1.0, cls: "V", confidence: 0.94 },
+      ]);
+
+      assert.equal(patientAlert.severity, "critical");
+      assert.equal(patientAlert.title, "Ventricular Run");
+      assert.equal(patientAlert.message, "3 consecutive ventricular beats");
+      assert.equal(clinicianAlert.id, patientAlert.id);
+      assert.equal(p31AlertCount, 0);
+    } finally {
+      p42Client.close();
+      p31Client.close();
+      clinicianClient.close();
+      await mqttSub.close();
+    }
+  });
+});

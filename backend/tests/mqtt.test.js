@@ -3,8 +3,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { persistCleanEcgBatch } from "../src/mqtt/ingest.js";
-import { MessageValidationError, parseCleanEcgMessage } from "../src/mqtt/validate.js";
+import { persistCleanEcgBatch, persistMlResults } from "../src/mqtt/ingest.js";
+import {
+  MessageValidationError,
+  parseCleanEcgMessage,
+  parseMlResultsMessage,
+} from "../src/mqtt/validate.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -107,4 +111,124 @@ test("002_ecg_batches_unique.sql defines unique constraint on (patient_id, devic
   const sqlPath = path.join(__dirname, "../src/db/migrations/002_ecg_batches_unique.sql");
   const sql = await fs.readFile(sqlPath, "utf8");
   assert.match(sql, /UNIQUE\s*\(\s*patient_id\s*,\s*device_id\s*,\s*seq\s*\)/i);
+});
+
+test("parseMlResultsMessage accepts a valid ML results payload and rejects malformed ones", () => {
+  const payload = JSON.stringify({
+    patient_id: "P-0042",
+    device_id: "ESP32-01",
+    ts: 1730000004000,
+    rhythm: { n_beats: 5, mean_hr_bpm: 74.6, rhythm: "irregular", class_counts: { N: 3, V: 2 } },
+    quality: { score: 0.91 },
+    beats: [{ sample: 180, time_s: 0.5, class: "V", confidence: 0.93 }],
+    alerts: [
+      {
+        type: "ventricular_couplet",
+        severity: "high",
+        confidence: 0.93,
+        message: "Ventricular couplet detected",
+        start_sample: 100,
+        end_sample: 400,
+      },
+    ],
+    warnings: ["Minor baseline drift"],
+  });
+
+  const parsed = parseMlResultsMessage(Buffer.from(payload));
+  assert.equal(parsed.patientId, "P-0042");
+  assert.equal(parsed.deviceId, "ESP32-01");
+  assert.equal(parsed.meanHrBpm, 74.6);
+  assert.equal(parsed.rhythm, "irregular");
+  assert.equal(parsed.qualityScore, 0.91);
+  assert.equal(parsed.beats.length, 1);
+  assert.equal(parsed.alerts[0].type, "ventricular_couplet");
+
+  assert.throws(() => parseMlResultsMessage("{bad json"), MessageValidationError);
+  assert.throws(
+    () => parseMlResultsMessage(JSON.stringify({ patient_id: "", device_id: "ESP32-01" })),
+    MessageValidationError,
+  );
+  assert.throws(
+    () =>
+      parseMlResultsMessage(
+        JSON.stringify({
+          patient_id: "P-0042",
+          device_id: "ESP32-01",
+          alerts: [{ type: "x" }],
+        }),
+      ),
+    MessageValidationError,
+  );
+});
+
+test("persistMlResults updates patient heart_rate/status and inserts mapped alerts", async () => {
+  const queries = [];
+  const fakePool = {
+    async connect() {
+      return {
+        async query(sql, params = []) {
+          queries.push({ sql, params });
+          if (sql.includes("INSERT INTO alerts")) {
+            return {
+              rowCount: 1,
+              rows: [
+                {
+                  id: params[0],
+                  patient_id: params[1],
+                  device_id: params[2],
+                  alert_type: params[3],
+                  severity: params[4],
+                  confidence: params[5],
+                  title: params[6],
+                  detail: params[7],
+                  note: params[8],
+                  source: "mqtt-edge",
+                  acknowledged: false,
+                  created_at: new Date("2026-12-09T12:00:00.000Z"),
+                },
+              ],
+            };
+          }
+          return { rowCount: 1, rows: [] };
+        },
+        release() {},
+      };
+    },
+  };
+
+  const persisted = await persistMlResults(fakePool, {
+    patientId: "P-0042",
+    deviceId: "ESP32-01",
+    ts: 1730000004000,
+    meanHrBpm: 74.6,
+    rhythm: "irregular",
+    nBeats: 5,
+    classCounts: { N: 3, V: 2 },
+    qualityScore: 0.91,
+    warnings: [],
+    beats: [{ sample: 180, time_s: 0.5, class: "V", confidence: 0.93 }],
+    alerts: [
+      {
+        type: "ventricular_couplet",
+        severity: "high",
+        confidence: 0.93,
+        message: "Ventricular couplet detected",
+        startSample: 100,
+        endSample: 400,
+      },
+    ],
+  });
+
+  const patientUpsert = queries.find((q) => q.sql.includes("INSERT INTO patients"));
+  assert.ok(patientUpsert);
+  assert.equal(patientUpsert.params[0], "P-0042");
+  assert.equal(patientUpsert.params[1], "critical");
+  assert.equal(patientUpsert.params[2], 75);
+  assert.equal(patientUpsert.params[4], "Ventricular Couplet");
+
+  assert.equal(persisted.heartRate, 75);
+  assert.equal(persisted.persistedAlerts.length, 1);
+  assert.equal(persisted.persistedAlerts[0].severity, "critical");
+  assert.equal(persisted.persistedAlerts[0].title, "Ventricular Couplet");
+  assert.equal(persisted.persistedAlerts[0].note, "93% confidence");
 });

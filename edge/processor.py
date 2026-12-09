@@ -33,6 +33,10 @@ DEFAULT_BUFFER_SECONDS = 10.0
 MIN_FILTER_SAMPLES = 270
 MIN_FS = 50.0
 MAX_FS = 5000.0
+DEFAULT_ML_INTERVAL_SECONDS = 2.0
+DEFAULT_MIN_ML_SECONDS = 4.0
+DEFAULT_ALERT_COOLDOWN_SECONDS = 10.0
+BEAT_REFRACTORY_SAMPLES = int(round(0.15 * FS))
 
 
 class MessageValidationError(ValueError):
@@ -165,12 +169,27 @@ class EdgeProcessor:
         buffer_seconds: float = DEFAULT_BUFFER_SECONDS,
         min_filter_samples: int = MIN_FILTER_SAMPLES,
         wire_fs: int = WIRE_FS,
+        ml_infer_fn: Callable[[np.ndarray, float], dict[str, Any]] | None = None,
+        ml_interval_seconds: float = DEFAULT_ML_INTERVAL_SECONDS,
+        min_ml_seconds: float = DEFAULT_MIN_ML_SECONDS,
+        ml_window_seconds: float = DEFAULT_BUFFER_SECONDS,
+        ml_alert_cooldown_seconds: float = DEFAULT_ALERT_COOLDOWN_SECONDS,
+        clock_fn: Callable[[], float] = time.monotonic,
     ) -> None:
         self.publish_fn = publish_fn
         self.max_samples = int(round(buffer_seconds * FS))
         self.min_filter_samples = min_filter_samples
         self.wire_fs = wire_fs
+        self.ml_infer_fn = ml_infer_fn
+        self.ml_interval_seconds = ml_interval_seconds
+        self.min_ml_samples = int(round(min_ml_seconds * FS))
+        self.ml_window_seconds = ml_window_seconds
+        self.ml_alert_cooldown_seconds = ml_alert_cooldown_seconds
+        self.clock_fn = clock_fn
         self.buffers: dict[str, PatientBuffer] = {}
+        self._last_ml_at: dict[str, float] = {}
+        self._last_beat_sample: dict[str, int] = {}
+        self._last_alert_at: dict[tuple[str, str], float] = {}
 
     def get_buffer(self, patient_id: str) -> PatientBuffer:
         buf = self.buffers.get(patient_id)
@@ -224,4 +243,71 @@ class EdgeProcessor:
         }
         topic = f"qalb/patient/{msg.patient_id}/ecg/clean"
         self.publish_fn(topic, json.dumps(out_payload))
+        self._maybe_run_ml_inference(msg, buf)
         return out_payload
+
+    def _maybe_run_ml_inference(
+        self,
+        msg: EcgMessage,
+        buf: PatientBuffer,
+    ) -> dict[str, Any] | None:
+        """Periodically forward buffered 360 Hz windows to ML inference and publish results."""
+        if self.ml_infer_fn is None or len(buf.samples_360) < self.min_ml_samples:
+            return None
+
+        now = self.clock_fn()
+        last_at = self._last_ml_at.get(msg.patient_id)
+        if last_at is not None and (now - last_at) < self.ml_interval_seconds:
+            return None
+
+        # Record attempt time first so a down ML service is not hammered on every 250 ms packet.
+        self._last_ml_at[msg.patient_id] = now
+        window = buf.raw_window(seconds=self.ml_window_seconds)
+        try:
+            result = self.ml_infer_fn(window, float(FS))
+        except Exception as exc:
+            logger.warning("[ML] Inference failed for patient=%s: %s", msg.patient_id, exc)
+            return None
+
+        window_start_sample = buf.total_received - len(window)
+        last_beat = self._last_beat_sample.get(msg.patient_id, -(10**12))
+        new_beats: list[dict[str, Any]] = []
+        for beat in result.get("beats", []):
+            abs_sample = window_start_sample + int(beat["sample"])
+            if abs_sample <= last_beat + BEAT_REFRACTORY_SAMPLES:
+                continue
+            last_beat = abs_sample
+            self._last_beat_sample[msg.patient_id] = abs_sample
+            new_beats.append({
+                "sample": abs_sample,
+                "time_s": round(abs_sample / FS, 3),
+                "class": str(beat["class"]),
+                "confidence": round(float(beat["confidence"]), 3),
+            })
+
+        deduped_alerts: list[dict[str, Any]] = []
+        for alert in result.get("alerts", []):
+            alert_type = str(alert.get("type", ""))
+            key = (msg.patient_id, alert_type)
+            prev_alert_at = self._last_alert_at.get(key)
+            if prev_alert_at is not None and (now - prev_alert_at) < self.ml_alert_cooldown_seconds:
+                continue
+            self._last_alert_at[key] = now
+            deduped_alerts.append(alert)
+
+        ml_payload = {
+            "patient_id": msg.patient_id,
+            "device_id": msg.device_id,
+            "ts": msg.ts,
+            "window_s": round(len(window) / FS, 3),
+            "model": result.get("model"),
+            "rhythm": result.get("rhythm", {}),
+            "quality": result.get("quality", {}),
+            "beats": new_beats,
+            "alerts": deduped_alerts,
+            "warnings": list(result.get("warnings", [])),
+            "disclaimer": result.get("disclaimer", ""),
+        }
+        ml_topic = f"qalb/patient/{msg.patient_id}/ml/results"
+        self.publish_fn(ml_topic, json.dumps(ml_payload))
+        return ml_payload

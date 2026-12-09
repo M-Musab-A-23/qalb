@@ -1,17 +1,24 @@
 import mqtt from "mqtt";
-import { persistCleanEcgBatch } from "./ingest.js";
-import { MessageValidationError, parseCleanEcgMessage } from "./validate.js";
+import { persistCleanEcgBatch, persistMlResults } from "./ingest.js";
+import {
+  MessageValidationError,
+  parseCleanEcgMessage,
+  parseMlResultsMessage,
+} from "./validate.js";
 
 /**
- * Connect to MQTT broker, subscribe to cleaned ECG batches, validate, and store in PostgreSQL.
+ * Connect to MQTT broker, subscribe to cleaned ECG batches (and optionally ML results),
+ * validate, and store in PostgreSQL.
  */
 export function startMqttSubscriber({
   brokerUrl,
   topic,
+  mlResultsTopic = null,
   pool,
   logger = console,
   connectFn = mqtt.connect,
   onBatchPersisted = null,
+  onMlResultsPersisted = null,
 }) {
   const client = connectFn(brokerUrl, {
     clientId: `qalb-backend-${process.pid}`,
@@ -26,6 +33,14 @@ export function startMqttSubscriber({
         logger.error(`[mqtt] Subscribe error for ${topic}: ${err.message}`);
       }
     });
+    if (mlResultsTopic) {
+      logger.log(`[mqtt] Subscribing to ${mlResultsTopic}`);
+      client.subscribe(mlResultsTopic, { qos: 0 }, (err) => {
+        if (err) {
+          logger.error(`[mqtt] Subscribe error for ${mlResultsTopic}: ${err.message}`);
+        }
+      });
+    }
   });
 
   client.on("reconnect", () => {
@@ -38,6 +53,18 @@ export function startMqttSubscriber({
 
   client.on("message", async (receivedTopic, payload) => {
     try {
+      if (receivedTopic.endsWith("/ml/results")) {
+        const mlResult = parseMlResultsMessage(payload);
+        const persisted = await persistMlResults(pool, mlResult);
+        logger.log(
+          `[mqtt] Stored ML result patient=${persisted.patientId} hr=${persisted.heartRate} rhythm=${persisted.rhythm} alerts=${persisted.persistedAlerts.length}`,
+        );
+        if (typeof onMlResultsPersisted === "function") {
+          onMlResultsPersisted(persisted);
+        }
+        return;
+      }
+
       const batch = parseCleanEcgMessage(payload);
       const result = await persistCleanEcgBatch(pool, batch, receivedTopic);
       if (result.inserted) {

@@ -2,23 +2,36 @@
 
     uvicorn api:app --port 8000
 
-POST /analyze   multipart upload: file (CSV/TXT, or .dat + .hea), fs (Hz, default 360)
-GET  /health    liveness and model status
+POST /analyze          multipart upload: file (CSV/TXT, or .dat + .hea), fs (Hz, default 360)
+POST /analyze-samples  JSON window inference: { samples: [...], fs: 360 }
+GET  /health           liveness and model status
 GET  /live/records, /live/{record}   live replay (see live.py)
 """
 from __future__ import annotations
 
+import math
 import tempfile
 from pathlib import Path
 
+import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 
 from inputs import InputError, load_ecg
 from live import router as live_router
-from predict import MODEL_PATH, active_name, analyse_recording, load_model
+from predict import MODEL_PATH, active_name, analyse_recording, load_model, predict_window
 from qalb_ml.config import DISCLAIMER, FS
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MIN_WINDOW_SECONDS = 4.0
+MAX_WINDOW_SECONDS = 600.0
+MIN_SAMPLE_RATE = 50.0
+MAX_SAMPLE_RATE = 5000.0
+
+
+class AnalyzeSamplesRequest(BaseModel):
+    samples: list[float]
+    fs: float = Field(default=FS)
 
 app = FastAPI(title="QALB ECG analysis", version="1.0",
               description=DISCLAIMER)
@@ -76,3 +89,33 @@ async def analyze(file: UploadFile = File(...),
     result["input"] = {"filename": name, "original_sampling_rate": ecg.original_fs,
                        **{k: v for k, v in ecg.info.items() if k != "quality"}}
     return result
+
+
+@app.post("/analyze-samples")
+def analyze_samples(req: AnalyzeSamplesRequest) -> dict:
+    """Analyse a raw ECG sample window supplied as JSON and return the QALB result schema."""
+    if not MODEL_PATH.exists():
+        raise HTTPException(status_code=503, detail="Model not available on the server.")
+    if not math.isfinite(req.fs) or not (MIN_SAMPLE_RATE <= req.fs <= MAX_SAMPLE_RATE):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid sampling rate: expected {MIN_SAMPLE_RATE}..{MAX_SAMPLE_RATE} Hz.",
+        )
+    if len(req.samples) == 0:
+        raise HTTPException(status_code=422, detail="Samples array must not be empty.")
+
+    arr = np.asarray(req.samples, dtype=float)
+    if not np.all(np.isfinite(arr)):
+        raise HTTPException(status_code=422, detail="Samples must contain only finite numbers.")
+
+    duration_s = len(arr) / req.fs
+    if duration_s < MIN_WINDOW_SECONDS or duration_s > MAX_WINDOW_SECONDS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Window duration {duration_s:.2f}s out of range "
+                f"({MIN_WINDOW_SECONDS}..{MAX_WINDOW_SECONDS}s)."
+            ),
+        )
+
+    return predict_window(arr, fs=req.fs)

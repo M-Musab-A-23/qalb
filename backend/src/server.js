@@ -16,8 +16,10 @@ httpServer.on("request", app);
 const mqttSub = startMqttSubscriber({
   brokerUrl: config.mqttBrokerUrl,
   topic: config.mqttTopicEcgClean,
+  mlResultsTopic: config.mqttTopicMlResults,
   pool,
   onBatchPersisted: (persisted) => realtime.emitEcgBatch(persisted),
+  onMlResultsPersisted: (persisted) => realtime.emitMlResults(persisted),
 });
 
 httpServer.listen(config.port, () => {

@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import json
 import math
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
 import pytest
 
+from ml_client import create_ml_infer_fn
 from processor import (
     MIN_FILTER_SAMPLES,
     EdgeProcessor,
@@ -145,3 +148,174 @@ class TestEdgeProcessing:
         # DC offset of +5.0 should be removed by clean_signal.
         assert abs(float(np.mean(out["samples"]))) < 0.5
         assert len(processor.get_inference_window("P-0042")) == 360
+
+
+class TestLiveMlInference:
+    def test_waits_for_min_ml_seconds_then_throttles_and_publishes(self) -> None:
+        published: list[tuple[str, dict]] = []
+        infer_calls: list[tuple[int, float]] = []
+        now = [0.0]
+
+        def fake_infer(window: np.ndarray, fs: float) -> dict:
+            infer_calls.append((len(window), fs))
+            return {
+                "model": {"name": "boosting_cnn_ensemble", "version": "2.0"},
+                "rhythm": {"n_beats": 4, "mean_hr_bpm": 72.0, "rhythm": "regular", "class_counts": {"N": 4}},
+                "quality": {"score": 0.92},
+                "beats": [{"sample": 180, "time_s": 0.5, "class": "N", "confidence": 0.99}],
+                "alerts": [],
+                "warnings": [],
+                "disclaimer": "prototype",
+            }
+
+        processor = EdgeProcessor(
+            publish_fn=lambda t, p: published.append((t, json.loads(p))),
+            ml_infer_fn=fake_infer,
+            ml_interval_seconds=2.0,
+            min_ml_seconds=4.0,
+            clock_fn=lambda: now[0],
+        )
+
+        # 15 batches * 90 samples = 1350 < 1440 (4 s @ 360 Hz): no ML inference yet.
+        for seq in range(15):
+            now[0] = seq * 0.25
+            processor.process_message(_make_payload(seq=seq))
+        assert len(infer_calls) == 0
+
+        # 16th batch reaches 1440 samples -> triggers ML inference + ml/results publish.
+        now[0] = 4.0
+        processor.process_message(_make_payload(seq=15))
+        assert infer_calls == [(1440, 360.0)]
+
+        ml_msgs = [p for t, p in published if t == "qalb/patient/P-0042/ml/results"]
+        assert len(ml_msgs) == 1
+        assert ml_msgs[0]["rhythm"]["mean_hr_bpm"] == 72.0
+        assert ml_msgs[0]["quality"]["score"] == 0.92
+        assert ml_msgs[0]["beats"][0]["class"] == "N"
+
+        # Next packet at +0.5 s (< 2.0 s interval) is throttled.
+        now[0] = 4.5
+        processor.process_message(_make_payload(seq=16))
+        assert len(infer_calls) == 1
+
+        # Packet at +2.0 s triggers second inference.
+        now[0] = 6.0
+        processor.process_message(_make_payload(seq=17))
+        assert len(infer_calls) == 2
+
+    def test_deduplicates_overlapping_beats_and_alert_cooldown(self) -> None:
+        published: list[tuple[str, dict]] = []
+        now = [0.0]
+        call_idx = [0]
+
+        def fake_infer(_window: np.ndarray, _fs: float) -> dict:
+            idx = call_idx[0]
+            call_idx[0] += 1
+            # Second window shifts by 360 samples (1 s); sample 1000 in window 0 == sample 640 in window 1.
+            beats = (
+                [{"sample": 500, "time_s": 1.389, "class": "N", "confidence": 0.95},
+                 {"sample": 1000, "time_s": 2.778, "class": "V", "confidence": 0.91}]
+                if idx == 0
+                else [{"sample": 640, "time_s": 1.778, "class": "V", "confidence": 0.91},
+                      {"sample": 1200, "time_s": 3.333, "class": "N", "confidence": 0.96}]
+            )
+            return {
+                "rhythm": {"n_beats": 2, "mean_hr_bpm": 80.0, "rhythm": "irregular"},
+                "quality": {"score": 0.88},
+                "beats": beats,
+                "alerts": [{"type": "ventricular_run", "severity": "high", "confidence": 0.91, "message": "VT run"}],
+                "warnings": [],
+                "disclaimer": "prototype",
+            }
+
+        processor = EdgeProcessor(
+            publish_fn=lambda t, p: published.append((t, json.loads(p))),
+            buffer_seconds=1.0,
+            ml_infer_fn=fake_infer,
+            ml_interval_seconds=2.0,
+            min_ml_seconds=1.0,
+            ml_window_seconds=1.0,
+            ml_alert_cooldown_seconds=10.0,
+            clock_fn=lambda: now[0],
+        )
+
+        # Feed 4 batches (360 samples = 1.0 s) -> triggers window 0 at total_received=360.
+        for seq in range(4):
+            now[0] = 4.0
+            processor.process_message(_make_payload(seq=seq))
+
+        # Feed 4 more batches (360 samples); advance clock past 2 s interval only on seq=7 -> total_received=720.
+        for seq in range(4, 8):
+            now[0] = 6.0 if seq == 7 else 4.5
+            processor.process_message(_make_payload(seq=seq))
+
+        # Feed 4 more batches; advance clock past 10 s alert cooldown only on seq=11 -> total_received=1080.
+        for seq in range(8, 12):
+            now[0] = 15.0 if seq == 11 else 6.5
+            processor.process_message(_make_payload(seq=seq))
+
+        ml_msgs = [p for t, p in published if t == "qalb/patient/P-0042/ml/results"]
+        assert len(ml_msgs) == 3
+
+        # Window 0 emits beats 500, 1000 and alert.
+        assert [b["sample"] for b in ml_msgs[0]["beats"]] == [500, 1000]
+        assert len(ml_msgs[0]["alerts"]) == 1
+
+        # Window 1 skips overlapping beat at abs sample 1000 (360 + 640), emits 1560 (360 + 1200),
+        # and suppresses repeated ventricular_run alert within 10 s cooldown.
+        assert [b["sample"] for b in ml_msgs[1]["beats"]] == [1560]
+        assert ml_msgs[1]["alerts"] == []
+
+        # Window 2 is past the 10 s cooldown, so alert is emitted again.
+        assert len(ml_msgs[2]["alerts"]) == 1
+
+    def test_ml_exception_does_not_block_clean_ecg_publish(self) -> None:
+        published: list[tuple[str, dict]] = []
+
+        def failing_infer(_window: np.ndarray, _fs: float) -> dict:
+            raise RuntimeError("ML down")
+
+        processor = EdgeProcessor(
+            publish_fn=lambda t, p: published.append((t, json.loads(p))),
+            ml_infer_fn=failing_infer,
+            min_ml_seconds=0.5,
+        )
+
+        for seq in range(4):
+            out = processor.process_message(_make_payload(seq=seq))
+        assert out is not None
+        assert any(t == "qalb/patient/P-0042/ecg/clean" for t, _ in published)
+        assert not any(t == "qalb/patient/P-0042/ml/results" for t, _ in published)
+
+    def test_create_ml_infer_fn_posts_json_samples(self) -> None:
+        received: list[dict] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                received.append({"path": self.path, "body": body})
+                resp = json.dumps({"rhythm": {"mean_hr_bpm": 70.0}, "beats": [], "alerts": []}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            infer = create_ml_infer_fn(f"http://127.0.0.1:{port}")
+            out = infer(np.array([0.1, 0.2, 0.3]), 360.0)
+            assert out["rhythm"]["mean_hr_bpm"] == 70.0
+            assert len(received) == 1
+            assert received[0]["path"] == "/analyze-samples"
+            assert received[0]["body"] == {"fs": 360.0, "samples": [0.1, 0.2, 0.3]}
+        finally:
+            server.shutdown()
+            server.server_close()

@@ -155,6 +155,45 @@ export function createSocketGateway(
       io.to(`patient:${alert.patientId}`).to("clinician:all").emit("alert", alert);
     },
 
+    emitMlResults(result) {
+      if (!result || !result.patientId) {
+        return;
+      }
+
+      const room = `patient:${result.patientId}`;
+      io.to(room).to("clinician:all").emit("status", {
+        type: "status",
+        state: "streaming",
+        patientId: result.patientId,
+        deviceId: result.deviceId,
+        ts: result.ts,
+        heartRate: result.heartRate ?? null,
+        rhythm: result.rhythm ?? null,
+        quality: result.quality ?? null,
+        nBeats: result.nBeats ?? null,
+        warnings: Array.isArray(result.warnings) ? result.warnings : [],
+      });
+
+      if (Array.isArray(result.beats) && result.beats.length > 0) {
+        io.to(room).emit("beats", {
+          type: "beats",
+          patientId: result.patientId,
+          deviceId: result.deviceId,
+          ts: result.ts,
+          beats: result.beats.map((b) => ({
+            t: b.time_s,
+            recordT: b.time_s,
+            cls: b.class,
+            confidence: b.confidence,
+          })),
+        });
+      }
+
+      for (const alert of result.persistedAlerts ?? []) {
+        this.emitAlert(alert);
+      }
+    },
+
     emitAlertAcknowledged(alert) {
       if (!alert || !alert.patientId) {
         return;
