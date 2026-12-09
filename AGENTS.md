@@ -8,15 +8,15 @@ Guidance for coding agents working in the **QALB (قلب)** repository — an Io
 
 ## 1. Repository Status & Layout
 
-`ml/`, `frontend/`, `firmware/`, `edge/`, `backend/` (Stage 1 foundation), `platform/` (broker config), and `docs/` contain implemented files. Only `data/` remains a placeholder:
+`ml/`, `frontend/`, `firmware/`, `edge/`, `backend/` (Stages 1–4 + `ml/results` ingestion), `platform/` (broker config), and `docs/` contain implemented files. Only `data/` remains a placeholder:
 
 | Folder | Status | Purpose |
 |---|---|---|
-| `ml/` | **Implemented** | PhysioNet MIT-BIH/BIDMC dataset download, ECG preprocessing, feature extraction, baseline & improved training, FastAPI inference + SSE live replay service, pytest suite, saved model weights. |
-| `frontend/` | **Implemented** | Next.js 16 web portal (dashboard/live monitor, ECG upload & analysis, history, patients, alerts, devices, settings, 3D hero heart, design showcase). Uses local/mock stand-ins for auth, persistence, and device roster, plus Next.js proxy routes to `ml/`. |
+| `ml/` | **Implemented** | PhysioNet MIT-BIH/BIDMC dataset download, ECG preprocessing, feature extraction, baseline & improved training, FastAPI inference (`POST /analyze`, `POST /analyze-samples`) + SSE live replay service, pytest suite, saved model weights. |
+| `frontend/` | **Implemented** | Next.js 16 web portal (dashboard/live monitor, ECG upload & analysis, history, patients, alerts, devices, settings, 3D hero heart, design showcase). Integrated with `backend/` REST & Socket.IO (with local auth and `replay`/`mock` fallbacks), plus Next.js proxy routes to `ml/`. |
 | `firmware/` | **Implemented** | PlatformIO `esp32dev` / Wokwi ESP32 sketch replaying 360 Hz ECG batches (90 samples / 250 ms) over MQTT (`qalb/patient/P-0042/ecg`). |
-| `edge/` | **Implemented (Cleaning & Downsampling)** | Python `paho-mqtt` v2 service subscribing to `qalb/patient/+/ecg`, buffering 360 Hz samples, reusing `qalb_ml.preprocess` (`clean_signal`, `resample`), and publishing 120 Hz cleaned batches to `qalb/patient/<id>/ecg/clean` (15 pytest tests). |
-| `backend/` | **Stage 1 Implemented** | Node.js ES module Express + PostgreSQL (`pg`) foundation (`GET /health`, SQL migrations in `src/db/migrations/`). MQTT ingestion, REST APIs, and Socket.IO are staged next. |
+| `edge/` | **Implemented (Cleaning, Downsampling & Live ML)** | Python `paho-mqtt` v2 service subscribing to `qalb/patient/+/ecg`, buffering 360 Hz samples, reusing `qalb_ml.preprocess` (`clean_signal`, `resample`), publishing 120 Hz cleaned batches to `qalb/patient/<id>/ecg/clean`, and forwarding 360 Hz windows to `ml/` (`POST /analyze-samples`) to publish `qalb/patient/<id>/ml/results` (19 pytest tests). |
+| `backend/` | **Stages 1–4 Implemented** | Node.js ES module Express + PostgreSQL (`pg`) + MQTT + Socket.IO v4 (`GET /health`, SQL migrations in `src/db/migrations/`, `ecg/clean` & `ml/results` MQTT ingestion, REST APIs for patients/alerts/devices/analyses, Socket.IO room broadcasting, 21 `node --test` tests). Stage 5 E2E verification remains next. |
 | `platform/` | **Config only** | `docker-compose.yml` for Eclipse Mosquitto (`1883` MQTT, `9001` WebSockets) and commented-out ThingsBoard fallback; `mosquitto/mosquitto.conf`. |
 | `data/` | Placeholder | Target directory for downloaded PhysioNet datasets (`data/raw/` is git-ignored; never commit datasets). |
 | `docs/` | **Active** | Architecture assessment and implementation plans. **Refer to `docs/`** (`docs/IMPLEMENTATION_ASSESSMENT.md`, `docs/BACKEND_IMPLEMENTATION_PLAN.md`) for system architecture, component contracts, and the staged backend roadmap. |
@@ -38,7 +38,7 @@ Root config files: `.env.example`, `.gitignore`, `.github/pull_request_template.
 - **Entrypoints (`ml/`)**:
   - `predict.py`: `predict_beats()`, `predict_window()`, `analyse_recording()`, and CLI demo (`--record`, `--file`).
   - `inputs.py`: `load_ecg()` for CSV/TSV/TXT (1-col or time+value) and WFDB (`.hea` + `.dat`). Enforces 50–5000 Hz, 5 s–60 min duration, quality `>= 0.35`.
-  - `api.py`: FastAPI app (`GET /health`, `POST /analyze` with 25 MB limit, mounts `live.py`).
+  - `api.py`: FastAPI app (`GET /health`, `POST /analyze` with 25 MB limit, `POST /analyze-samples` JSON window inference, mounts `live.py`).
   - `live.py`: SSE replay router (`GET /live/records`, `GET /live/{record}?speed=1|2|5&offset=0&samples=true&truth=true&ticks=N`).
   - `train.py`, `experiments/step1_features.py`..`step6_ensemble.py`, `final_eval.py`, `report_final.py`, `benchmark.py`, `download_data.py`, `make_samples.py`.
 - **Committed Model Artifacts (`ml/models/`)**:
@@ -105,8 +105,8 @@ npm run build        # production Next.js build
 
 ## 4. `backend/`, `edge/`, `firmware/` & `platform/`
 
-- **Backend (`backend/`)**: Node.js 22 LTS using **JavaScript ES modules** (`"type": "module"`), Express, and `pg` with plain SQL migrations (`src/db/migrations/`). Follow `docs/BACKEND_IMPLEMENTATION_PLAN.md` incrementally (Stage 1 foundation is implemented; never store individual ECG samples as separate SQL rows). Commands from `backend/`: `npm install`, `npm run migrate`, `npm test`, `npm start`.
-- **Edge (`edge/`)**: Python MQTT worker (`main.py`, `processor.py`) reusing `qalb_ml.preprocess`. Tests: `edge/.venv/bin/pytest -v`.
+- **Backend (`backend/`)**: Node.js 22 LTS using **JavaScript ES modules** (`"type": "module"`), Express, `pg` with plain SQL migrations (`src/db/migrations/`), `mqtt`, and `socket.io` v4 (Stages 1–4 + `ml/results` ingestion implemented; never store individual ECG samples as separate SQL rows). Commands from `backend/`: `npm install`, `npm run migrate`, `npm test`, `npm start`.
+- **Edge (`edge/`)**: Python MQTT worker (`main.py`, `processor.py`, `ml_client.py`) reusing `qalb_ml.preprocess` and forwarding buffered 360 Hz windows to `ml/` (`POST /analyze-samples`). Tests: `edge/.venv/bin/pytest -v`.
 - **Firmware (`firmware/`)**: PlatformIO `esp32dev` project (`src/main.cpp`, `wokwi.toml`). Build: `pio run -d firmware`.
 - **MQTT Broker (`platform/`)**: `cd platform && docker compose up -d` starts `eclipse-mosquitto:2` on `1883` and `9001`. Development config allows anonymous connections; `platform/mosquitto/passwd`, `data/`, and `log/` are git-ignored.
 - **Git & PR Conventions** (from `README.md` and `.github/pull_request_template.md`):

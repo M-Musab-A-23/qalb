@@ -6,18 +6,18 @@
 
 ## 1. Current Implementation Status
 
-Based on direct inspection of the repository, **`ml/`**, **`frontend/`**, **`firmware/`**, **`edge/`**, and **`platform/`** (broker configuration only) contain implemented code. The remaining top-level directories (`backend/`, `data/`, and `docs/` aside from this assessment) contain `README.md` placeholders only.
+Based on direct inspection of the repository, **`ml/`**, **`frontend/`**, **`firmware/`**, **`edge/`**, **`backend/`**, and **`platform/`** (broker configuration only) contain implemented code. The remaining top-level directory (`data/`) contains a `README.md` placeholder only.
 
 | Component | Path | Status | Details |
 |---|---|---|---|
-| **ML Pipeline & Service** | `ml/` | **Implemented** | PhysioNet MIT-BIH/BIDMC downloader (`download_data.py`), preprocessing (`qalb_ml/preprocess.py`, `filters.py`, `quality.py`), v1 (174) & v2 (255) feature extractors, Gradient Boosting + optional 1D CNN ensemble (`models/qalb_beat_classifier.joblib`, `models/qalb_beat_cnn.pt`), rhythm alert rules (`qalb_ml/alerts.py`), FastAPI service (`api.py`: `GET /health`, `POST /analyze`), SSE live replay stand-in (`live.py`: `GET /live/records`, `GET /live/{record}`), and 19 pytest modules (`ml/tests/`). |
-| **Web Portal** | `frontend/` | **Implemented (with local/mock stand-ins)** | Next.js `16.4.6` (App Router, React `19.3.0`, TypeScript strict, Tailwind CSS `4.3.3`), Vitest `5.1.0`, Three.js 3D hero heart, role-based UI (`clinician` vs `patient`), `/dashboard` live monitor, `/analyze` ECG upload, `/history`, `/patients`, `/alerts`, `/devices`, `/settings`, `/design`. Uses `localStorage`/`sessionStorage` for auth & history and mock data for patients/devices/alerts, behind swappable interfaces. Proxies `/api/analyze` and `/api/live/*` to `ML_API_URL`. |
+| **ML Pipeline & Service** | `ml/` | **Implemented** | PhysioNet MIT-BIH/BIDMC downloader (`download_data.py`), preprocessing (`qalb_ml/preprocess.py`, `filters.py`, `quality.py`), v1 (174) & v2 (255) feature extractors, Gradient Boosting + optional 1D CNN ensemble (`models/qalb_beat_classifier.joblib`, `models/qalb_beat_cnn.pt`), rhythm alert rules (`qalb_ml/alerts.py`), FastAPI service (`api.py`: `GET /health`, `POST /analyze`, `POST /analyze-samples`), SSE live replay stand-in (`live.py`: `GET /live/records`, `GET /live/{record}`), and pytest suites (`ml/tests/`). |
+| **Web Portal** | `frontend/` | **Implemented (Backend REST + Socket.IO wired; local auth)** | Next.js `16.4.6` (App Router, React `19.3.0`, TypeScript strict, Tailwind CSS `4.3.3`), Vitest `5.1.0`, Three.js 3D hero heart, role-based UI (`clinician` vs `patient`), `/dashboard` live monitor, `/analyze` ECG upload, `/history`, `/patients`, `/alerts`, `/devices`, `/settings`, `/design`. Integrated with `backend/` REST & Socket.IO (`createSocketFeed` + `auto` fallback to replay/mock) while keeping local auth behind `src/lib/auth/`. Proxies `/api/analyze` and `/api/live/*` to `ML_API_URL`. |
 | **MQTT Broker Config** | `platform/` | **Config Only** | `docker-compose.yml` for `eclipse-mosquitto:2` (`1883` MQTT, `9001` WebSockets) and commented-out ThingsBoard fallback (`thingsboard/tb-postgres`). `mosquitto/mosquitto.conf` is an unauthenticated dev config (`allow_anonymous true`). No `docker-compose.yml` services exist yet for PostgreSQL, Node.js backend, edge worker, or ML service. |
-| **Backend (Node.js)** | `backend/` | **Stage 1 Implemented** | Express.js (ES modules) + `pg` foundation (`GET /health`, SQL schema & migration runner in `src/db/`, `tests/health.test.js`). See [`BACKEND_IMPLEMENTATION_PLAN.md`](./BACKEND_IMPLEMENTATION_PLAN.md) for Stages 2–5 (MQTT, REST APIs, Socket.IO, E2E tests). |
-| **Edge / Fog Layer** | `edge/` | **Implemented (Signal Cleaning & Downsampling)** | Python `paho-mqtt` v2 service (`processor.py`, `main.py`, `requirements.txt`, `pytest.ini`, `tests/test_edge.py`). Subscribes to `qalb/patient/+/ecg` on `broker.hivemq.com:1883`, validates JSON batches, maintains a 10 s (3,600-sample) 360 Hz `PatientBuffer` (priming at 270 samples) for future ML inference, reuses `qalb_ml.preprocess` (`clean_signal`, `resample`) to downsample to `120 Hz`, and publishes to `qalb/patient/<id>/ecg/clean`. Verified with 15 passing `pytest` unit tests. ML inference forwarding (`ml/results`) is not yet wired. |
+| **Backend (Node.js)** | `backend/` | **Implemented (Stages 1–4 + ML Results)** | Express.js (ES modules) + `pg` + `mqtt` + `socket.io` v4 (`GET /health`, SQL migrations `001_init.sql` & `002_ecg_batches_unique.sql`, MQTT ingestion for `ecg/clean` & `ml/results`, REST endpoints for patients/alerts/devices/analyses, Socket.IO room broadcasting, and 21 passing `node --test` tests). See [`BACKEND_IMPLEMENTATION_PLAN.md`](./BACKEND_IMPLEMENTATION_PLAN.md) for Stage 5 E2E verification. |
+| **Edge / Fog Layer** | `edge/` | **Implemented (Cleaning, Downsampling & Live ML Forwarding)** | Python `paho-mqtt` v2 service (`processor.py`, `ml_client.py`, `main.py`, `requirements.txt`, `pytest.ini`, `tests/test_edge.py`). Subscribes to `qalb/patient/+/ecg` on `broker.hivemq.com:1883`, validates JSON batches, maintains a 10 s (3,600-sample) 360 Hz `PatientBuffer`, reuses `qalb_ml.preprocess` (`clean_signal`, `resample`) to publish `120 Hz` waveforms to `qalb/patient/<id>/ecg/clean`, and periodically forwards `360 Hz` windows to `POST /analyze-samples` (`ml/`) with beat/alert deduplication to publish `qalb/patient/<id>/ml/results`. Verified with 19 passing `pytest` unit tests. |
 | **Firmware (Wokwi ESP32)** | `firmware/` | **Implemented** | PlatformIO `esp32dev` (Arduino) project (`platformio.ini`, `src/main.cpp`, `include/ecg_sample.h`, `diagram.json`, `wokwi.toml`). Replays 10 s (3,600 samples @ `360 Hz`) of MIT-BIH record `233` from `PROGMEM` in `90`-sample JSON batches every `250 ms`. Verified PlatformIO build, Wokwi simulation, and live MQTT publishing to `broker.hivemq.com:1883` on `qalb/patient/P-0042/ecg`. |
 | **Datasets** | `data/` | **Placeholder** | `README.md` only (`data/raw/` is git-ignored). |
-| **Documentation** | `docs/` | **Placeholder** | `README.md` only (no `architecture/`, `report/`, `weekly/`, or `QALB_Project_Plan.docx` committed). |
+| **Documentation** | `docs/` | **Active (Plans only)** | Contains architecture assessment and backend plan; `architecture/`, `report/`, `weekly/`, and `QALB_Project_Plan.docx` from `docs/README.md` are not yet added. |
 
 ---
 
@@ -65,11 +65,11 @@ Pages and hooks (`useLiveMonitor`, `useRoster`) are already decoupled from mock/
 
 ## 3. Missing Components & Integration Gaps
 
-### 3.1 Missing Components
-1. **Wokwi + PlatformIO Firmware (`firmware/`) — Completed**: Implemented `esp32dev` Arduino firmware, verified PlatformIO build, ran Wokwi simulation, and confirmed `90`-sample JSON batch publishing every `250 ms` to HiveMQ (`broker.hivemq.com:1883`) on `qalb/patient/P-0042/ecg`.
-2. **Edge Layer (`edge/`) — Signal Cleaning & Downsampling Completed**: Implemented Python MQTT subscriber (`main.py`, `processor.py`) reading raw ECG from `qalb/patient/+/ecg`, validating payloads, buffering 360 Hz samples, reusing `qalb_ml.preprocess` (`clean_signal`, `resample`), and publishing `120 Hz` cleaned waveforms to `qalb/patient/<id>/ecg/clean`. Forwarding buffered 360 Hz windows to `ml/` and publishing `qalb/patient/<id>/ml/results` remains pending.
-3. **Node.js Backend (`backend/`)**: No Express/Fastify server, `mqtt.js` subscriber, PostgreSQL persistence, JWT/session auth, REST endpoints, or Socket.IO v4 real-time gateway.
-4. **Database & Orchestration**: No PostgreSQL instance or schema in `platform/docker-compose.yml`, and no unified compose/startup for `backend`, `edge`, and `ml`.
+### 3.1 Remaining / Optional Components
+1. **Wokwi + PlatformIO Firmware (`firmware/`) — Completed**: Implemented `esp32dev` Arduino firmware, verified PlatformIO build, ran Wokwi simulation, and confirmed `90`-sample JSON batch publishing every `250 ms` to HiveMQ (`broker.hivemq.com:1883`) on `qalb/patient/P-0042/ecg` (optional `qalb/device/<id>/status` LWT/heartbeat remains future hardening).
+2. **Edge Layer (`edge/`) & ML JSON Endpoint (`ml/`) — Completed**: Implemented `POST /analyze-samples` in `ml/api.py`, `edge/ml_client.py`, periodic `360 Hz` window forwarding (`>= 4 s` primed, `2 s` interval, beat & alert deduplication), and MQTT publishing to `qalb/patient/<id>/ecg/clean` (`120 Hz`) and `qalb/patient/<id>/ml/results` (19 passing `pytest` unit tests).
+3. **Node.js Backend (`backend/`) — Core Implemented (Auth Optional)**: Implemented Express REST APIs, PostgreSQL migrations (`001_init.sql`, `002_ecg_batches_unique.sql`), MQTT ingestion (`ecg/clean` + `ml/results`), and Socket.IO v4 gateway (`samples`, `device`, `status`, `beats`, `alert`, `alert:acknowledged`). Backend user auth (`users` table + `/api/auth/*`) remains optional/deferred; frontend keeps local auth behind `src/lib/auth/`.
+4. **Database & Orchestration**: No PostgreSQL instance or unified Compose services exist yet in `platform/docker-compose.yml` for `postgres`, `backend`, `edge`, and `ml`.
 5. **Mosquitto Security**: `platform/mosquitto/mosquitto.conf` allows anonymous plaintext connections (`allow_anonymous true`, no TLS, no ACLs).
 
 ### 3.2 Duplicated Functionality & Architectural Conflicts
@@ -146,12 +146,12 @@ Pages and hooks (`useLiveMonitor`, `useRoster`) are already decoupled from mock/
   3. Apply `clean_signal()` (two-stage median baseline removal + `0.5–40 Hz` Butterworth bandpass) and `resample_poly` downsampling (`360 Hz → 120 Hz`) for wire efficiency.
   4. Publish cleaned `120 Hz` chunks to `qalb/patient/<id>/ecg/clean`.
   5. Every `2.0 s` (once ≥ 4 s buffered), invoke ML inference (either HTTP call to `ml/` or direct `predict_window` if co-located) and publish beat classifications, rhythm summary, quality score, and alerts to `qalb/patient/<id>/ml/results`.
-- **ML Service Note**: Currently `ml/api.py` only exposes `POST /analyze` for **file uploads** (`UploadFile`). Adding a lightweight JSON endpoint (e.g., `POST /analyze-samples` accepting `{ "fs": 360, "samples": [...] }`) will let `edge/` call `ml/` cleanly without multipart file serialization overhead.
+- **ML Service Note**: `ml/api.py` now exposes both `POST /analyze` (multipart file uploads) and `POST /analyze-samples` (`{ "fs": 360, "samples": [...] }`) for low-overhead JSON window inference.
 - **Current Implementation & Verification (`edge/`)**:
-  - **Implemented Modules**: `edge/processor.py` (`parse_ecg_message`, `PatientBuffer`, `EdgeProcessor`), `edge/main.py` (`paho-mqtt` v2 client with reconnect backoff and error handling), `edge/requirements.txt`, `edge/pytest.ini`, and `edge/tests/test_edge.py`.
-  - **ML Reuse**: Imports `FS` (`360`) from `qalb_ml.config` and `clean_signal`, `resample` from `qalb_ml.preprocess` via the sibling `ml/` directory (no changes to `ml/`).
-  - **Buffering & Downsampling**: Maintains a 10 s (`3,600` samples @ `360 Hz`) rolling `deque` per patient, primes until `MIN_FILTER_SAMPLES = 270` (avoiding `medfilt` 600 ms edge zero-padding), retains raw 360 Hz samples via `get_inference_window()` for future ML inference, and publishes `120 Hz` cleaned batches to `qalb/patient/<patient_id>/ecg/clean`.
-  - **Verification**: `edge/.venv/bin/pytest -v` passed all **15** unit tests covering JSON/schema validation, rolling buffer & sequence-gap tracking, priming, `360 -> 120 Hz` downsampling, baseline removal, and resampling from non-360 Hz input rates.
+  - **Implemented Modules**: `edge/processor.py` (`parse_ecg_message`, `PatientBuffer`, `EdgeProcessor`), `edge/ml_client.py` (`create_ml_infer_fn` using stdlib `urllib.request`), `edge/main.py` (`paho-mqtt` v2 client with reconnect backoff and `ML_API_URL` / `ML_ENABLED` config), `edge/requirements.txt`, `edge/pytest.ini`, and `edge/tests/test_edge.py`.
+  - **ML Reuse**: Imports `FS` (`360`) from `qalb_ml.config` and `clean_signal`, `resample` from `qalb_ml.preprocess` via the sibling `ml/` directory.
+  - **Buffering, Downsampling & Live Inference**: Maintains a 10 s (`3,600` samples @ `360 Hz`) rolling `deque` per patient, primes until `MIN_FILTER_SAMPLES = 270` before publishing `120 Hz` cleaned batches to `qalb/patient/<patient_id>/ecg/clean`, and once `>= 4 s` (`1,440` samples) are buffered forwards `360 Hz` windows every `2.0 s` to `POST /analyze-samples`, deduplicating overlapping beats (`0.15 s` refractory) and repeated alerts (`10 s` cooldown) before publishing to `qalb/patient/<patient_id>/ml/results`.
+  - **Verification**: `edge/.venv/bin/pytest -v` passed all **19** unit tests covering JSON/schema validation, rolling buffer & sequence-gap tracking, priming, `360 -> 120 Hz` downsampling, baseline removal, resampling, live ML throttling, beat/alert deduplication, failure isolation, and HTTP client JSON serialization.
 
 ### 4.4 Mosquitto (`platform/`) Requirements
 - **Current**: `listener 1883`, `listener 9001 (websockets)`, `allow_anonymous true`.
@@ -206,16 +206,12 @@ Pages and hooks (`useLiveMonitor`, `useRoster`) are already decoupled from mock/
    - Implemented PlatformIO `esp32dev` project with `ArduinoJson` v7 + `PubSubClient` (`MQTT_MAX_PACKET_SIZE=2048`).
    - Embedded 10 s (3,600 samples @ `360 Hz`) of MIT-BIH record `233` in `PROGMEM` and implemented non-blocking `250 ms` (`90`-sample) JSON publishing to `qalb/patient/P-0042/ecg`.
    - Verified PlatformIO build, Wokwi simulation, and live ECG publishing to the HiveMQ public MQTT broker (`broker.hivemq.com:1883`).
-3. **Phase 3 — Python Edge Processor (`edge/`) & ML JSON Endpoint (`ml/`) — Partially Completed**
-   - **Completed (`edge/` signal pipeline)**: Implemented `edge/processor.py` and `edge/main.py` subscribing to `qalb/patient/+/ecg` on `broker.hivemq.com:1883`, validating payloads, buffering 360 Hz samples (`PatientBuffer`), reusing `qalb_ml.preprocess` (`clean_signal`, `resample`), and publishing `120 Hz` cleaned waveforms to `qalb/patient/<id>/ecg/clean` (15 `pytest` unit tests passing).
-   - **Remaining (ML window inference)**: Add `POST /analyze-samples` to `ml/api.py` for low-overhead JSON window inference, and wire `edge/` to forward `10 s` 360 Hz windows every `2 s` to `ml/` and emit `qalb/patient/<id>/ml/results`.
-4. **Phase 4 — Node.js Backend & PostgreSQL (`backend/`)**
-   - Scaffold TypeScript Express/Fastify + `pg` (Prisma/Drizzle) + `mqtt.js` + `socket.io` v4.
-   - Implement DB migrations (`users`, `patients`, `devices`, `analyses`, `alerts`, `telemetry_windows`).
-   - Build REST endpoints for auth, patients, devices, alerts, and analysis history, plus Socket.IO room broadcasting from MQTT `ecg/clean` and `ml/results`.
-5. **Phase 5 — Frontend Backend-Swap (`frontend/`)**
-   - Implement `createApiAuth()` in `src/lib/auth/`, API-backed `data/` getters & `AnalysisStore` in `src/lib/data/`, and `createSocketFeed()` in `src/lib/live/` behind the existing interfaces.
-   - Preserve `mock` and `replay` modes as explicit fallbacks for offline demos.
+3. **Phase 3 — Python Edge Processor (`edge/`) & ML JSON Endpoint (`ml/`) — Completed**
+   - Implemented `POST /analyze-samples` in `ml/api.py`, `edge/ml_client.py`, periodic `360 Hz` window forwarding (`2 s` interval after `4 s` priming) with beat/alert deduplication, and MQTT publishing to both `qalb/patient/<id>/ecg/clean` (`120 Hz`) and `qalb/patient/<id>/ml/results` (19 `edge` + 8 `/analyze-samples` `ml` pytest tests passing).
+4. **Phase 4 — Node.js Backend & PostgreSQL (`backend/`) — Completed (Core Pipeline)**
+   - Implemented Express (ES modules) + `pg` + `mqtt` + `socket.io` v4, SQL migrations (`001_init.sql`, `002_ecg_batches_unique.sql`), REST endpoints (`patients`, `alerts`, `devices`, `analyses`), MQTT ingestion for `ecg/clean` & `ml/results`, and Socket.IO room broadcasting (21 `node --test` tests passing). Backend user auth (`users` / `/api/auth/*`) remains optional/deferred.
+5. **Phase 5 — Frontend Backend-Swap (`frontend/`) — Partially Completed**
+   - Implemented REST data/analysis clients and `createSocketFeed()` in `frontend/src/lib/live/` behind the existing interfaces, preserving `replay` and `mock` modes as fallbacks (`auto`). Local auth (`src/lib/auth/local.ts`) remains until optional backend auth is added.
 
 ---
 
@@ -223,11 +219,11 @@ Pages and hooks (`useLiveMonitor`, `useRoster`) are already decoupled from mock/
 
 | Layer | Existing Tests | Target Tests to Add |
 |---|---|---|
-| **ML (`ml/`)** | 19 pytest suites (`ml/tests/`), synthetic & MIT-BIH tests. | Add tests for `POST /analyze-samples` JSON endpoint. |
+| **ML (`ml/`)** | 19 pytest suites (`ml/tests/`), including `POST /analyze-samples` tests and synthetic/MIT-BIH tests. | Run full MIT-BIH suite with downloaded `data/raw/`. |
 | **Firmware (`firmware/`)** | PlatformIO build (`esp32dev`), Wokwi simulation, and HiveMQ MQTT publish verified. | Add PlatformIO native unit tests (`pio test`) for JSON serialization & ring buffer if needed. |
-| **Edge (`edge/`)** | 15 `pytest` unit tests (`edge/tests/test_edge.py`) covering validation, rolling 360 Hz buffering, sequence gaps, priming, `360 → 120 Hz` downsampling, and `clean_signal` integration. | Add live/mocked MQTT broker integration tests and `httpx` ML inference client tests once `POST /analyze-samples` is wired. |
-| **Backend (`backend/`)** | None | Vitest/Jest + Supertest for REST API & RBAC (`clinician` vs `patient`), PostgreSQL integration tests (test DB), and `socket.io-client` integration tests for MQTT→Socket.IO event delivery. |
-| **Frontend (`frontend/`)** | Vitest suite (`npm run verify`: lint + typecheck + `src/**/*.test.ts`). | Add unit tests for `createSocketFeed()` and API-backed `AuthService`/`AnalysisStore`; add Playwright E2E smoke test covering login → live monitor → upload → history. |
+| **Edge (`edge/`)** | 19 `pytest` unit tests (`edge/tests/test_edge.py`) covering validation, rolling 360 Hz buffering, sequence gaps, priming, `360 → 120 Hz` downsampling, `clean_signal` integration, live ML throttling/dedup, and HTTP client serialization. | Add live MQTT broker E2E integration test with running Mosquitto/HiveMQ + `ml/` + `backend/`. |
+| **Backend (`backend/`)** | 21 `node --test` tests (`backend/tests/`) covering health, SQL schema, MQTT `ecg/clean` & `ml/results` validation/persistence, REST APIs, and Socket.IO room broadcasts (mocked DB/MQTT). | Add live PostgreSQL + MQTT E2E integration smoke test (`Stage 5`). |
+| **Frontend (`frontend/`)** | Vitest suite (`npm run verify`: lint + typecheck + 33 files / 290 tests, including `socket-feed.test.ts` and `backend.test.ts`). | Add Playwright E2E smoke test covering live monitor → upload → history. |
 
 ---
 

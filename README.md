@@ -1,44 +1,111 @@
 # QALB (قلب)
 
-**IoMT remote cardiac monitoring.** A simulated wearable streams real ECG data over MQTT, an edge layer cleans it, the cloud stores and visualises it, and an ML model flags abnormal heartbeats in near real time.
+**IoMT remote cardiac monitoring.** A simulated wearable streams ECG data over MQTT, an edge layer cleans and downsamples it, a Node.js backend persists and broadcasts telemetry over Socket.IO, an ML service classifies heartbeats and flags arrhythmias, and a Next.js web portal visualizes live and uploaded recordings.
+
+> **Safety notice:** QALB is a research and monitoring prototype. It is not a medical device and must not be used for diagnosis or treatment decisions.
 
 ## Architecture
 
 ```
-Wokwi ESP32 (ECG replay) --MQTT--> Mosquitto --> Edge filter --> Backend + DB --> Live dashboard
-                                                       \--> ML classifier --> Alerts
+Wokwi ESP32 (ECG replay, 360 Hz)
+  --MQTT (qalb/patient/+/ecg)--> Edge processor (filter + downsample to 120 Hz)
+                                   |--HTTP (POST /analyze-samples)--> ML service (FastAPI)
+                                   |--MQTT (qalb/patient/+/ecg/clean & ml/results)--> Backend (Express + PostgreSQL + Socket.IO)
+                                                                                         \--> Frontend (Next.js 16 on :3000)
 ```
 
 | Layer | Tool |
 |---|---|
-| Sensing | Wokwi ESP32 simulator, replaying PhysioNet MIT-BIH / BIDMC records |
-| Network | WiFi (simulated) + MQTT via Mosquitto |
-| Edge / fog | Python filtering and downsampling |
-| Cloud / platform | Backend + database + dashboard (ThingsBoard as fallback) |
-| ML | Python, scikit-learn, trained on MIT-BIH Arrhythmia |
+| Sensing | Wokwi ESP32 simulator (`firmware/`), replaying PhysioNet MIT-BIH records at 360 Hz |
+| Network | WiFi (simulated) + MQTT (`broker.hivemq.com:1883` or local Mosquitto in `platform/`) |
+| Edge / fog | Python `paho-mqtt` + `qalb_ml.preprocess` filtering and 120 Hz downsampling (`edge/`) |
+| Backend | Node.js 22 ES modules, Express REST API, PostgreSQL (`pg`), Socket.IO (`backend/`) |
+| ML | Python FastAPI inference & SSE replay, scikit-learn + optional PyTorch 1D CNN (`ml/`) |
+| Frontend | Next.js 16 (App Router), React 19, Tailwind CSS v4, Three.js (`frontend/`) |
 
 ## Repo layout
 
 | Folder | Contents |
 |---|---|
-| `firmware/` | Wokwi project files (sketch, `diagram.json`, `wokwi.toml`) |
-| `edge/` | Signal preprocessing |
-| `ml/` | Dataset download, notebooks, training, saved model |
-| `platform/` | `docker-compose.yml` for Mosquitto (+ ThingsBoard) |
-| `backend/` | API, MQTT subscriber, DB |
-| `frontend/` | Web dashboard (Next.js) |
-| `docs/` | Architecture and WBAN diagrams, report, weekly notes |
-| `data/` | README only; datasets are downloaded, never committed |
+| `firmware/` | PlatformIO `esp32dev` / Wokwi project (`src/main.cpp`, `diagram.json`, `wokwi.toml`) |
+| `edge/` | Python MQTT edge cleaner & downsampler (`main.py`, `processor.py`, pytest suite) |
+| `ml/` | PhysioNet dataset downloader, preprocessing, training, saved weights, FastAPI service (`api.py`, `live.py`) |
+| `platform/` | `docker-compose.yml` for local Eclipse Mosquitto (`1883`, `9001`) |
+| `backend/` | Express REST APIs, SQL migrations, MQTT subscriber, Socket.IO gateway |
+| `frontend/` | Next.js 16 web portal (live monitor, ECG upload/analysis, history, patients, alerts, devices) |
+| `docs/` | Architecture assessment and staged backend implementation plan |
+| `data/` | Placeholder only; datasets are downloaded locally (`data/raw/` is git-ignored) |
 
-## Quick start
+## How to run the project
+
+### Prerequisites
+
+- **Node.js 22 LTS** and `npm`
+- **Python 3.10+** and `pip`
+- **PostgreSQL** (running locally on port `5432`, or via Docker)
+- **Docker** (optional, for local Mosquitto broker in `platform/`)
+- **PlatformIO / Wokwi** (optional, for running the simulated ESP32 firmware)
+
+### 1. Create a PostgreSQL database
+
+Create a PostgreSQL database (you can name the database, user, and password anything you like — just update `DATABASE_URL` in `backend/.env` accordingly). To match the default in `backend/.env.example` (`postgresql://qalb:qalb@localhost:5432/qalb`):
 
 ```bash
-git clone https://github.com/M-Musab-A-23/qalb.git
-cd qalb
-cp .env.example .env            # fill in real values, never commit .env
-cd platform && docker compose up -d   # starts the MQTT broker
-cd ../ml && pip install -r requirements.txt && python download_data.py
-cd ../frontend && npm install && npm run dev   # web dashboard on localhost:3000
+psql -U postgres -c "CREATE USER qalb WITH PASSWORD 'qalb';"
+psql -U postgres -c "CREATE DATABASE qalb OWNER qalb;"
+```
+
+### 2. Start the ML inference service (`ml/`, port `8000`)
+
+```bash
+cd ml
+pip install -r requirements.txt
+# Optional: pip install -r requirements-torch.txt   # enables 1D CNN + GBDT ensemble
+# Optional: python download_data.py                 # downloads MIT-BIH & BIDMC into ../data/raw/
+uvicorn api:app --host 0.0.0.0 --port 8000
+```
+
+### 3. Migrate and start the backend (`backend/`, port `4000`)
+
+```bash
+cd backend
+cp .env.example .env            # adjust DATABASE_URL, CORS_ORIGIN, MQTT_BROKER_URL if needed
+npm install
+npm run migrate                 # applies SQL migrations in src/db/migrations/
+npm start                       # starts REST API + Socket.IO on http://localhost:4000
+```
+
+Verify health: `curl http://localhost:4000/health`
+
+### 4. Start the frontend (`frontend/`, port `3000`)
+
+```bash
+cd frontend
+cp .env.example .env.local      # points ML_API_URL=:8000 and NEXT_PUBLIC_BACKEND_URL=:4000
+npm install
+npm run dev                     # web portal on http://localhost:3000
+```
+
+### 5. Optional: Edge processor, local MQTT broker & Wokwi firmware
+
+- **Edge processor (`edge/`)**:
+  ```bash
+  cd edge
+  python3 -m venv .venv
+  source .venv/bin/activate
+  pip install -r requirements.txt
+  python main.py
+  ```
+- **Local Mosquitto broker (`platform/`)**: `cd platform && docker compose up -d` (exposes `1883` and `9001`; by default `firmware/`, `edge/`, and `backend/.env.example` use `broker.hivemq.com:1883`).
+- **Firmware (`firmware/`)**: build with `pio run -d firmware` and start the simulation from `firmware/diagram.json` in Wokwi.
+
+### Running tests
+
+```bash
+cd backend && npm test          # Node.js test runner (REST + Socket.IO)
+cd frontend && npm run verify   # ESLint + TypeScript + Vitest
+cd ml && pytest                 # ML unit/API tests (MIT-BIH tests skip if data/raw is absent)
+cd edge && .venv/bin/pytest -v  # Edge processor tests
 ```
 
 ## Team
