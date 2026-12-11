@@ -176,28 +176,7 @@ Pages and hooks (`useLiveMonitor`, `useRoster`) are already decoupled from mock/
 
 ---
 
-## 5. Useful MCPs & Agent Skills
-
-| Tool / MCP / Skill | Purpose | Setup / Notes | Official Link |
-|---|---|---|---|
-| **Wokwi CLI MCP** (`wokwi-cli mcp`) | Lets AI agents compile/boot ESP32 simulations, read serial output, and verify firmware in a closed loop. | Requires `WOKWI_CLI_TOKEN` (`wok_...` from Wokwi CI Dashboard). Configured via `stdio` in MCP config. | [Wokwi CLI Docs](https://docs.wokwi.com/wokwi-ci/getting-started) / [Wokwi MCP](https://github.com/wokwi/wokwi-cli) |
-| **Wokwi Agent Skills** (`wokwi/skills`) | Pre-built `SKILL.md` workflows (`debug-esp32-firmware`, `find-memory-leaks`, `verify-esp-idf-build`). | Installable in compatible agent harnesses (`/plugin marketplace add wokwi/skills`). | [Wokwi Agent Skills](https://docs.wokwi.com/) |
-| **Wokwi Private IoT Gateway** (`wokwigw`) | Bridges Wokwi simulated ESP32 Wi-Fi to local `host.wokwi.internal:1883` Mosquitto broker. | Requires Wokwi Club/Pro subscription; configured via `[net] gateway = "ws://localhost:9011"` in `wokwi.toml`. | [wokwigw GitHub](https://github.com/wokwi/wokwigw) |
-| **PostgreSQL MCP** (`@microsoft/postgres-mcp` or `crystaldba/postgres-mcp`) | Schema inspection, `EXPLAIN` query plan analysis, and safe DB diagnostics during backend development. | Note: `@modelcontextprotocol/server-postgres` is **archived**; use Microsoft's or CrystalDBA's maintained servers with least-privilege DB roles. | [MCP Docs](https://modelcontextprotocol.io) / [Microsoft Postgres MCP](https://github.com/microsoft/postgres-mcp) |
-| **Context7 MCP** *(already configured)* | Fetches up-to-date docs for Next.js 16, Socket.IO v4, Prisma/Drizzle, `mqtt.js`, and FastAPI. | Available via `resolve-library-id` and `query-docs`. | [Context7](https://context7.com) |
-| **PlatformIO CLI** (`pio`) | Headless firmware builds (`pio run`) and unit testing (`pio test`) for ESP32. | Pairs directly with `wokwi.toml` pointing to `.pio/build/esp32dev/firmware.bin`. | [PlatformIO Docs](https://docs.platformio.org/) |
-
-### Key Official Documentation References
-- **Wokwi PlatformIO & `wokwi.toml`**: https://docs.wokwi.com/guides/platformio
-- **Eclipse Mosquitto 2.0 Configuration & Auth**: https://mosquitto.org/man/mosquitto-conf-5.html
-- **Socket.IO v4 + Next.js Guide**: https://socket.io/how-to/use-with-nextjs
-- **MQTT.js**: https://github.com/mqttjs/MQTT.js
-- **node-postgres (`pg`)**: https://node-postgres.com/
-- **Next.js App Router Docs**: https://nextjs.org/docs
-
----
-
-## 6. Prioritized Implementation Roadmap
+## 5. Prioritized Implementation Roadmap
 
 1. **Phase 1 — Infrastructure & Broker Hardening (`platform/`)**
    - Add `postgres` (with healthcheck and volume) and `ml` service definitions to `platform/docker-compose.yml` alongside `mosquitto`.
@@ -215,7 +194,7 @@ Pages and hooks (`useLiveMonitor`, `useRoster`) are already decoupled from mock/
 
 ---
 
-## 7. Testing Strategy
+## 6. Testing Strategy
 
 | Layer | Existing Tests | Target Tests to Add |
 |---|---|---|
@@ -227,7 +206,7 @@ Pages and hooks (`useLiveMonitor`, `useRoster`) are already decoupled from mock/
 
 ---
 
-## 8. Decisions Requiring Clarification
+## 7. Decisions Requiring Clarification
 
 1. **Wokwi Network Access (Private Gateway vs. Public Broker)**:
    - Connecting Wokwi to local Mosquitto (`host.wokwi.internal`) requires **Wokwi Club/Pro** (`wokwigw`). Do team members have Wokwi Club licenses, or should development support a fallback (e.g., HiveMQ/EMQX public broker with unique topic prefix, or a local Python serial-to-MQTT bridge)?
