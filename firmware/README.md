@@ -30,7 +30,7 @@ Topic: `qalb/patient/P-0042/ecg`
    ```bash
    pio run
    ```
-2. **Run in Wokwi (VS Code / Cursor)**:
+2. **Run in Wokwi (VS Code)**:
    - Install the **Wokwi Simulator** extension.
    - Open `firmware/diagram.json` and click **Start Simulation** (uses `.pio/build/esp32dev/firmware.bin` via `wokwi.toml`).
 3. **Run in Wokwi Web** (https://wokwi.com):
