@@ -22,5 +22,17 @@ export function loadConfig(env = process.env) {
     mqttTopicMlResults:
       env.MQTT_TOPIC_ML_RESULTS ?? "qalb/patient/+/ml/results",
     mlApiUrl: env.ML_API_URL ?? "http://localhost:8000",
+    jwtSecret: env.JWT_SECRET?.trim() || null,
   };
+}
+
+/** The secret is required to run the server; refuse to start without it. */
+export function requireJwtSecret(config) {
+  if (!config.jwtSecret || config.jwtSecret.length < 32) {
+    throw new Error(
+      "JWT_SECRET must be set in backend/.env and be at least 32 characters. " +
+        "Generate one with: node -e \"console.log(require('crypto').randomBytes(48).toString('base64'))\"",
+    );
+  }
+  return config.jwtSecret;
 }
