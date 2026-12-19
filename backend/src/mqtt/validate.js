@@ -69,12 +69,39 @@ export function parseCleanEcgMessage(payload) {
     }
   }
 
+  let t0S = null;
+  if (data.t0_s !== undefined && data.t0_s !== null) {
+    if (!isFiniteNumber(data.t0_s) || data.t0_s < 0) {
+      throw new MessageValidationError(`Invalid 't0_s': ${data.t0_s}`);
+    }
+    t0S = data.t0_s;
+  }
+
+  let streamId = null;
+  if (data.stream_id !== undefined && data.stream_id !== null) {
+    if (typeof data.stream_id !== "string" || !data.stream_id.trim()) {
+      throw new MessageValidationError(`Invalid 'stream_id': ${data.stream_id}`);
+    }
+    streamId = data.stream_id.trim();
+  }
+
+  let bootId = "";
+  if (data.boot_id !== undefined && data.boot_id !== null) {
+    if (typeof data.boot_id === "boolean" || (typeof data.boot_id !== "string" && typeof data.boot_id !== "number")) {
+      throw new MessageValidationError(`Invalid 'boot_id': ${data.boot_id}`);
+    }
+    bootId = String(data.boot_id).trim();
+  }
+
   return {
     patientId: data.patient_id.trim(),
     deviceId: data.device_id.trim(),
     ts,
     fs: Math.round(data.fs),
     seq: data.seq,
+    bootId,
+    t0S,
+    streamId,
     samples: data.samples,
   };
 }
@@ -190,10 +217,16 @@ export function parseMlResultsMessage(payload) {
     });
   }
 
+  const streamId =
+    typeof data.stream_id === "string" && data.stream_id.trim()
+      ? data.stream_id.trim()
+      : null;
+
   return {
     patientId: data.patient_id.trim(),
     deviceId: data.device_id.trim(),
     ts,
+    streamId,
     meanHrBpm,
     rhythm,
     nBeats,
