@@ -60,14 +60,17 @@ export {
   acknowledgeAlertApi,
   BackendError,
   fetchAlerts,
+  fetchBrokerStatus,
   fetchDevices,
   fetchLatestEcg,
   fetchPatient,
   fetchPatients,
   getBackendUrl,
+  mapAlertItem,
   type EcgBatch,
 } from "./backend";
-export { SOURCE_LABELS, alertTitle, severityStatus } from "./live-alerts";
+export { mergeDeviceEvent, type DeviceEventPayload } from "./device-events";
+export { SOURCE_LABELS, alertTitle, filterLiveAlerts, severityStatus } from "./live-alerts";
 export type { LiveAlertInput } from "./live-alerts";
 
 export function getPatients(): Patient[] {

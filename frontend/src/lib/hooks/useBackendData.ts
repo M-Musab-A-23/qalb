@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@/lib/auth";
 import {
   acknowledgeAlertApi,
@@ -8,13 +8,19 @@ import {
   acknowledgeLiveAlert,
   BackendError,
   fetchAlerts,
+  fetchBrokerStatus,
   fetchDevices,
   fetchPatients,
   getAlertsFor,
+  getBrokerStatus,
   getDevicesFor,
   getPatientsFor,
+  mapAlertItem,
+  mergeDeviceEvent,
   type AlertItem,
+  type BrokerStatus,
   type Device,
+  type DeviceEventPayload,
   type Patient,
 } from "@/lib/data";
 import { scopeAlerts, scopeDevices, scopePatients } from "@/lib/data/scope";
@@ -58,6 +64,7 @@ export function usePatients(user: User) {
   const [error, setError] = useState<string | null>(null);
   const [isFallback, setIsFallback] = useState(false);
   const [version, setVersion] = useState(0);
+  const requestedPatientIds = useRef<Set<string>>(new Set());
 
   const refresh = useCallback(() => {
     setLoading(true);
@@ -99,9 +106,17 @@ export function usePatients(user: User) {
       const patientId = typeof msg.patientId === "string" ? msg.patientId : null;
       const heartRate = typeof msg.heartRate === "number" ? msg.heartRate : null;
       if (!patientId || heartRate === null) return;
-      setPatients((prev) =>
-        prev.map((p) => (p.id === patientId ? { ...p, heartRate } : p)),
-      );
+      setPatients((prev) => {
+        const exists = prev.some((p) => p.id === patientId);
+        if (!exists) {
+          if (user.role === "clinician" && !requestedPatientIds.current.has(patientId)) {
+            requestedPatientIds.current.add(patientId);
+            setVersion((v) => v + 1);
+          }
+          return prev;
+        }
+        return prev.map((p) => (p.id === patientId ? { ...p, heartRate } : p));
+      });
     };
     const onAlert = (payload: unknown) => {
       if (!payload || typeof payload !== "object") return;
@@ -138,6 +153,13 @@ export function useDevices(user: User) {
   const [error, setError] = useState<string | null>(null);
   const [isFallback, setIsFallback] = useState(false);
   const [version, setVersion] = useState(0);
+  const requestedDeviceIds = useRef<Set<string>>(new Set());
+  const lastSeenMap = useRef<Map<string, number>>(new Map());
+  const isFallbackRef = useRef(isFallback);
+
+  useEffect(() => {
+    isFallbackRef.current = isFallback;
+  }, [isFallback]);
 
   const refresh = useCallback(() => {
     setLoading(true);
@@ -175,34 +197,91 @@ export function useDevices(user: User) {
     const { socket, cleanup } = subscribeSocketRoom(user);
     const onDevice = (payload: unknown) => {
       if (!payload || typeof payload !== "object") return;
-      const msg = payload as Partial<Device>;
+      const msg = payload as DeviceEventPayload;
       if (!msg.id) return;
+      const seenMs = msg.lastSeenAt ? new Date(msg.lastSeenAt).getTime() : Date.now();
+      if (!Number.isNaN(seenMs)) {
+        lastSeenMap.current.set(msg.id, seenMs);
+      }
+      const wasFallback = isFallbackRef.current;
+      let shouldRefresh = false;
       setDevices((prev) => {
-        const exists = prev.some((d) => d.id === msg.id);
-        if (!exists) return prev;
-        return prev.map((d) =>
-          d.id === msg.id
-            ? {
-                ...d,
-                connected: msg.connected ?? d.connected,
-                sampleRate: msg.sampleRate ?? d.sampleRate,
-                lastMessageSeconds:
-                  msg.lastMessageSeconds !== undefined
-                    ? msg.lastMessageSeconds
-                    : d.lastMessageSeconds,
-              }
-            : d,
-        );
+        const result = mergeDeviceEvent(prev, msg, user, {
+          replaceOnFallback: wasFallback,
+        });
+        if (result.addedUnknown && !requestedDeviceIds.current.has(msg.id!)) {
+          requestedDeviceIds.current.add(msg.id!);
+          shouldRefresh = true;
+        }
+        return result.devices;
       });
+      if (wasFallback) {
+        isFallbackRef.current = false;
+        setIsFallback(false);
+        shouldRefresh = true;
+      }
+      if (shouldRefresh) {
+        setVersion((v) => v + 1);
+      }
     };
     socket.on("device", onDevice);
+
+    const timer = setInterval(() => {
+      const nowMs = Date.now();
+      setDevices((prev) => {
+        let changed = false;
+        const next = prev.map((d) => {
+          const seenAt = lastSeenMap.current.get(d.id);
+          if (seenAt !== undefined && d.connected && nowMs - seenAt > 15_000) {
+            changed = true;
+            return { ...d, connected: false };
+          }
+          return d;
+        });
+        return changed ? next : prev;
+      });
+    }, 5000);
+
     return () => {
+      clearInterval(timer);
       socket.off("device", onDevice);
       cleanup();
     };
   }, [user]);
 
   return { devices, loading, error, isFallback, refresh };
+}
+
+export function useBrokerStatus(pollIntervalMs = 5000) {
+  const [broker, setBroker] = useState<BrokerStatus>(() => getBrokerStatus());
+  const [isFallback, setIsFallback] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    const load = () => {
+      void fetchBrokerStatus()
+        .then((status) => {
+          if (!active) return;
+          setBroker(status);
+          setIsFallback(false);
+        })
+        .catch(() => {
+          if (!active) return;
+          setBroker(getBrokerStatus());
+          setIsFallback(true);
+        });
+    };
+
+    load();
+    const timer = setInterval(load, pollIntervalMs);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [pollIntervalMs]);
+
+  return { broker, isFallback };
 }
 
 export function useBackendAlerts(user: User) {
@@ -254,8 +333,9 @@ export function useBackendAlerts(user: User) {
       const item = payload as AlertItem;
       if (!item.id || !item.patientId) return;
       if (user.role === "patient" && item.patientId !== user.patientId) return;
+      const normalized = mapAlertItem(item);
       setRemoteAlerts((prev) =>
-        prev.some((a) => a.id === item.id) ? prev : [item, ...prev],
+        prev.some((a) => a.id === normalized.id) ? prev : [normalized, ...prev],
       );
     };
     const onAcknowledged = (payload: unknown) => {
