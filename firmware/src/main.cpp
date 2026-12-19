@@ -33,6 +33,7 @@ static unsigned long lastMqttAttemptMs = 0;
 static unsigned long lastWifiCheckMs = 0;
 static size_t sampleIndex = 0;
 static uint32_t seq = 0;
+static uint32_t bootId = 0;
 static bool ledState = false;
 
 /**
@@ -99,6 +100,7 @@ static void publishEcgBatch() {
     doc["ts"] = currentTimestampMs();
     doc["fs"] = SAMPLE_RATE_HZ;
     doc["seq"] = seq;
+    doc["boot_id"] = bootId;
 
     JsonArray samples = doc["samples"].to<JsonArray>();
     for (size_t i = 0; i < BATCH_SIZE; i++) {
@@ -131,6 +133,7 @@ static void publishEcgBatch() {
 void setup() {
     pinMode(LED_PIN, OUTPUT);
     digitalWrite(LED_PIN, LOW);
+    bootId = esp_random();
 
     Serial.begin(115200);
     delay(200);
