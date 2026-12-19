@@ -27,11 +27,22 @@ function Stat({
 }
 
 export function BrokerPanel({ broker }: { broker: BrokerStatus }) {
+  const lastMessage = broker.lastMessageAt
+    ? new Date(broker.lastMessageAt).toLocaleTimeString()
+    : null;
+
   return (
     <GlassCard lift className="flex flex-col gap-4">
-      <h2 className="text-xl leading-7 font-semibold text-[var(--color-text-primary)]">
-        MQTT broker
-      </h2>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-xl leading-7 font-semibold text-[var(--color-text-primary)]">
+          MQTT broker
+        </h2>
+        {broker.brokerUrl ? (
+          <span className="font-mono text-xs text-[var(--color-text-secondary)]">
+            {broker.brokerUrl}
+          </span>
+        ) : null}
+      </div>
       <dl className="flex flex-wrap gap-x-12 gap-y-4">
         <Stat
           label="Status"
@@ -52,6 +63,9 @@ export function BrokerPanel({ broker }: { broker: BrokerStatus }) {
           value={broker.transport}
           color="text-[var(--color-signal-line)]"
         />
+        {lastMessage ? (
+          <Stat label="Last message" value={lastMessage} />
+        ) : null}
       </dl>
     </GlassCard>
   );
