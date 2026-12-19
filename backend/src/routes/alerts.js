@@ -1,4 +1,5 @@
 import express from "express";
+import { assertPatientAccess } from "../auth/middleware.js";
 import { DISCLAIMER } from "../config.js";
 import {
   ApiError,
@@ -41,8 +42,20 @@ export function createAlertsRouter(pool, { realtime = null } = {}) {
       const conditions = [];
       const params = [];
 
-      if (req.query.patientId !== undefined && req.query.patientId !== "") {
-        params.push(String(req.query.patientId).trim());
+      let patientFilter =
+        req.query.patientId !== undefined && req.query.patientId !== ""
+          ? String(req.query.patientId).trim()
+          : null;
+      if (req.user.role !== "clinician") {
+        // A patient only ever sees alerts for their own record.
+        if (patientFilter !== null) assertPatientAccess(req.user, patientFilter);
+        if (!req.user.patientId) {
+          return res.json({ alerts: [], disclaimer: DISCLAIMER });
+        }
+        patientFilter = req.user.patientId;
+      }
+      if (patientFilter !== null) {
+        params.push(patientFilter);
         conditions.push(`patient_id = $${params.length}`);
       }
 
@@ -106,11 +119,15 @@ export function createAlertsRouter(pool, { realtime = null } = {}) {
     "/:id/acknowledge",
     asyncHandler(async (req, res) => {
       const alertId = req.params.id.trim();
+      const isClinician = req.user.role === "clinician";
+      if (!isClinician && !req.user.patientId) {
+        throw new ApiError(404, `Alert '${alertId}' not found`);
+      }
       const result = await pool.query(
         `
         UPDATE alerts
         SET acknowledged = TRUE
-        WHERE id = $1
+        WHERE id = $1${isClinician ? "" : " AND patient_id = $2"}
         RETURNING
           id,
           patient_id,
@@ -125,7 +142,7 @@ export function createAlertsRouter(pool, { realtime = null } = {}) {
           acknowledged,
           created_at
         `,
-        [alertId],
+        isClinician ? [alertId] : [alertId, req.user.patientId],
       );
 
       if (result.rowCount === 0) {

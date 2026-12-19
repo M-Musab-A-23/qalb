@@ -4,8 +4,16 @@ import http from "node:http";
 import test from "node:test";
 import { io as createClient } from "socket.io-client";
 import { createApp } from "../src/app.js";
+import { signAccessToken } from "../src/auth/tokens.js";
 import { startMqttSubscriber } from "../src/mqtt/subscriber.js";
 import { createSocketGateway } from "../src/realtime/socket.js";
+
+const SECRET = "test-secret-test-secret-test-secret!!";
+const tokens = {
+  clinician: signAccessToken({ id: "demo-clinician", role: "clinician" }, SECRET),
+  p42: signAccessToken({ id: "demo-patient", role: "patient", patientId: "P-0042" }, SECRET),
+  p31: signAccessToken({ id: "user-31", role: "patient", patientId: "P-0031" }, SECRET),
+};
 
 function waitForEvent(emitter, event, timeoutMs = 2000) {
   return new Promise((resolve, reject) => {
@@ -26,9 +34,9 @@ function waitForEvent(emitter, event, timeoutMs = 2000) {
 async function withRealtimeServer(fn, { pool = null } = {}) {
   const httpServer = http.createServer();
   const logger = { log() {}, warn() {}, error() {} };
-  const realtime = createSocketGateway(httpServer, { logger });
+  const realtime = createSocketGateway(httpServer, { logger, jwtSecret: SECRET });
   if (pool) {
-    const app = createApp({ pool, realtime });
+    const app = createApp({ pool, realtime, jwtSecret: SECRET });
     httpServer.on("request", app);
   }
 
@@ -48,7 +56,10 @@ async function withRealtimeServer(fn, { pool = null } = {}) {
 
 test("Socket.IO handles subscribe/unsubscribe, invalid targets, and graceful close", async () => {
   await withRealtimeServer(async ({ url, realtime }) => {
-    const client = createClient(url, { transports: ["websocket"] });
+    const client = createClient(url, {
+      transports: ["websocket"],
+      auth: { token: tokens.clinician },
+    });
     try {
       await waitForEvent(client, "connect");
 
@@ -96,6 +107,9 @@ test("MQTT persisted batches broadcast samples, device, and status; duplicates d
             seenKeys.add(key);
             return { rowCount: 1, rows: [{ id: 501 }] };
           }
+          if (sql.includes("INSERT INTO devices")) {
+            return { rowCount: 1, rows: [{ patient_id: "P-0042", last_seen_at: new Date() }] };
+          }
           return { rowCount: 1, rows: [] };
         },
         release() {},
@@ -126,15 +140,15 @@ test("MQTT persisted batches broadcast samples, device, and status; duplicates d
 
     const p42Client = createClient(url, {
       transports: ["websocket"],
-      auth: { patientId: "P-0042" },
+      auth: { token: tokens.p42 },
     });
     const p31Client = createClient(url, {
       transports: ["websocket"],
-      auth: { patientId: "P-0031" },
+      auth: { token: tokens.p31 },
     });
     const clinicianClient = createClient(url, {
       transports: ["websocket"],
-      auth: { role: "clinician" },
+      auth: { token: tokens.clinician },
     });
 
     try {
@@ -184,6 +198,8 @@ test("MQTT persisted batches broadcast samples, device, and status; duplicates d
         batchId: 501,
         seq: 1,
         ts: 1730000000250,
+        t0: null,
+        streamId: null,
         fs: 120,
         values: [0.1, 0.25, -0.15],
       });
@@ -238,7 +254,7 @@ test("PATCH /api/alerts/:id/acknowledge broadcasts alert:acknowledged to patient
     async ({ url }) => {
       const client = createClient(url, {
         transports: ["websocket"],
-        auth: { role: "clinician" },
+        auth: { token: tokens.clinician },
       });
 
       try {
@@ -247,13 +263,14 @@ test("PATCH /api/alerts/:id/acknowledge broadcasts alert:acknowledged to patient
 
         const res = await fetch(`${url}/api/alerts/a-1007/acknowledge`, {
           method: "PATCH",
+          headers: { authorization: `Bearer ${tokens.clinician}` },
         });
         assert.equal(res.status, 200);
 
         const ackEvent = await ackEventPromise;
         assert.equal(ackEvent.alert.id, "a-1007");
         assert.equal(ackEvent.alert.acknowledged, true);
-        assert.equal("source" in ackEvent.alert, false);
+        assert.equal(ackEvent.alert.source, "mqtt-edge");
       } finally {
         client.close();
       }
@@ -287,6 +304,9 @@ test("MQTT ml/results persists alerts and broadcasts status, beats, and alert to
                 },
               ],
             };
+          }
+          if (sql.includes("SELECT patient_id FROM devices")) {
+            return { rowCount: 1, rows: [{ patient_id: "P-0042" }] };
           }
           return { rowCount: 1, rows: [] };
         },
@@ -322,15 +342,15 @@ test("MQTT ml/results persists alerts and broadcasts status, beats, and alert to
 
     const p42Client = createClient(url, {
       transports: ["websocket"],
-      auth: { patientId: "P-0042" },
+      auth: { token: tokens.p42 },
     });
     const p31Client = createClient(url, {
       transports: ["websocket"],
-      auth: { patientId: "P-0031" },
+      auth: { token: tokens.p31 },
     });
     const clinicianClient = createClient(url, {
       transports: ["websocket"],
-      auth: { role: "clinician" },
+      auth: { token: tokens.clinician },
     });
 
     try {

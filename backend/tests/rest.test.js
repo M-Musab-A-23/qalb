@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApp } from "../src/app.js";
+import { createApp as createAppRaw } from "../src/app.js";
+import { signAccessToken } from "../src/auth/tokens.js";
+
+const SECRET = "test-secret-test-secret-test-secret!!";
+const CLINICIAN = signAccessToken({ id: "demo-clinician", role: "clinician" }, SECRET);
+
+function createApp(options) {
+  return createAppRaw({ jwtSecret: SECRET, ...options });
+}
+
+/** fetch() with a Bearer token (the clinician unless another is given). */
+function fetch(url, init = {}, token = CLINICIAN) {
+  return globalThis.fetch(url, {
+    ...init,
+    headers: { ...(init.headers ?? {}), authorization: `Bearer ${token}` },
+  });
+}
 
 async function withServer(app, fn) {
   const server = await new Promise((resolve) => {
@@ -205,6 +221,11 @@ function createMockDbPool() {
         }
         const limit = params[idx];
         rows = rows.slice(0, limit);
+        return { rows, rowCount: rows.length };
+      }
+
+      if (sql.includes("FROM devices") && sql.includes("WHERE patient_id = $1")) {
+        const rows = devices.filter((d) => d.patient_id === params[0]);
         return { rows, rowCount: rows.length };
       }
 
