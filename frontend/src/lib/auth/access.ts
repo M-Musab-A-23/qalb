@@ -3,7 +3,6 @@ import type { Role } from "./types";
 /** Pages that only some roles may open. Everything else is open to any signed-in user. */
 const restricted: Array<{ prefix: string; roles: Role[] }> = [
   { prefix: "/patients", roles: ["clinician"] },
-  { prefix: "/alerts", roles: ["clinician"] },
 ];
 
 export function canAccess(role: Role, pathname: string): boolean {

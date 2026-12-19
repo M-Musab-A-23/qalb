@@ -8,14 +8,13 @@ describe("canAccess", () => {
     }
   });
 
-  it("keeps patients out of the patient list and all-patient alerts", () => {
+  it("keeps patients out of the patient list", () => {
     expect(canAccess("patient", "/patients")).toBe(false);
-    expect(canAccess("patient", "/alerts")).toBe(false);
-    expect(canAccess("patient", "/alerts/anything")).toBe(false);
+    expect(canAccess("patient", "/patients/P-0042")).toBe(false);
   });
 
-  it("lets patients open their own pages", () => {
-    for (const path of ["/dashboard", "/devices", "/analyze", "/history", "/settings"]) {
+  it("lets patients open their own pages including alerts", () => {
+    for (const path of ["/dashboard", "/alerts", "/devices", "/analyze", "/history", "/settings"]) {
       expect(canAccess("patient", path)).toBe(true);
     }
   });
