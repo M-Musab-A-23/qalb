@@ -10,6 +10,7 @@ import logging
 import math
 import sys
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,6 +54,7 @@ class EcgMessage:
     fs: float
     seq: int
     samples: np.ndarray
+    boot_id: str | None = None
 
 
 def _is_real_number(value: Any) -> bool:
@@ -102,6 +104,15 @@ def parse_ecg_message(payload: bytes | str) -> EcgMessage:
         if not _is_real_number(val):
             raise MessageValidationError(f"Non-numeric or non-finite sample at index {idx}: {val!r}")
 
+    raw_boot_id = data.get("boot_id")
+    boot_id: str | None = None
+    if raw_boot_id is not None:
+        if isinstance(raw_boot_id, bool) or not isinstance(raw_boot_id, (int, str)):
+            raise MessageValidationError(f"Invalid 'boot_id': {raw_boot_id!r}")
+        boot_text = str(raw_boot_id).strip()
+        if boot_text:
+            boot_id = boot_text
+
     return EcgMessage(
         patient_id=patient_id.strip(),
         device_id=device_id.strip(),
@@ -109,6 +120,7 @@ def parse_ecg_message(payload: bytes | str) -> EcgMessage:
         fs=float(fs),
         seq=seq,
         samples=np.asarray(raw_samples, dtype=np.float64),
+        boot_id=boot_id,
     )
 
 
@@ -121,12 +133,25 @@ class PatientBuffer:
     samples_360: deque[float] = field(init=False)
     last_seq: int | None = None
     total_received: int = 0
+    stream_id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
+    boot_id: str | None = None
 
     def __post_init__(self) -> None:
         self.samples_360 = deque(maxlen=self.max_samples)
 
-    def append(self, batch_360: np.ndarray, seq: int) -> int:
+    def append(self, batch_360: np.ndarray, seq: int, boot_id: str | None = None) -> int:
         """Append 360 Hz samples and return the number of skipped sequence numbers (if any)."""
+        if boot_id is not None and self.boot_id is not None and boot_id != self.boot_id:
+            logger.info(
+                "[BUFFER] patient=%s device rebooted (boot_id %s -> %s); resetting seq tracking",
+                self.patient_id,
+                self.boot_id,
+                boot_id,
+            )
+            self.last_seq = None
+        if boot_id is not None:
+            self.boot_id = boot_id
+
         dropped = 0
         if self.last_seq is not None and seq > self.last_seq + 1:
             dropped = seq - self.last_seq - 1
@@ -215,7 +240,8 @@ class EdgeProcessor:
         batch_360 = resample(msg.samples, msg.fs, FS) if abs(msg.fs - FS) >= 1e-9 else msg.samples
 
         buf = self.get_buffer(msg.patient_id)
-        buf.append(batch_360, msg.seq)
+        buf.append(batch_360, msg.seq, boot_id=msg.boot_id)
+        batch_start = buf.total_received - len(batch_360)
 
         if len(buf.samples_360) < self.min_filter_samples:
             logger.info(
@@ -239,6 +265,9 @@ class EdgeProcessor:
             "ts": msg.ts,
             "fs": self.wire_fs,
             "seq": msg.seq,
+            "boot_id": msg.boot_id if msg.boot_id is not None else "",
+            "t0_s": round(batch_start / FS, 4),
+            "stream_id": buf.stream_id,
             "samples": [round(float(v), 4) for v in out_samples],
         }
         topic = f"qalb/patient/{msg.patient_id}/ecg/clean"
@@ -299,6 +328,7 @@ class EdgeProcessor:
             "patient_id": msg.patient_id,
             "device_id": msg.device_id,
             "ts": msg.ts,
+            "stream_id": buf.stream_id,
             "window_s": round(len(window) / FS, 3),
             "model": result.get("model"),
             "rhythm": result.get("rhythm", {}),
