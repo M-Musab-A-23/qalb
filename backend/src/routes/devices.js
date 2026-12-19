@@ -4,7 +4,18 @@ import { asyncHandler } from "./utils.js";
 
 const DEVICE_OFFLINE_THRESHOLD_SECONDS = 15;
 
-function mapDeviceRow(row, nowMs) {
+const DEVICE_COLUMNS = `
+  id,
+  patient_id,
+  firmware,
+  sample_rate,
+  mqtt_topic,
+  connected,
+  signal_dbm,
+  last_seen_at
+`;
+
+export function mapDeviceRow(row, nowMs) {
   let lastMessageSeconds = null;
   let connected = false;
 
@@ -32,23 +43,22 @@ function mapDeviceRow(row, nowMs) {
 export function createDevicesRouter(pool, { now = Date.now } = {}) {
   const router = express.Router();
 
-  // GET /api/devices
+  // GET /api/devices: every device for a clinician;
+  // a patient sees only the devices paired to their own record.
   router.get(
     "/",
-    asyncHandler(async (_req, res) => {
-      const result = await pool.query(`
-        SELECT
-          id,
-          patient_id,
-          firmware,
-          sample_rate,
-          mqtt_topic,
-          connected,
-          signal_dbm,
-          last_seen_at
-        FROM devices
-        ORDER BY id ASC
-      `);
+    asyncHandler(async (req, res) => {
+      let result;
+      if (req.user.role === "clinician") {
+        result = await pool.query(`SELECT ${DEVICE_COLUMNS} FROM devices ORDER BY id ASC`);
+      } else if (req.user.patientId) {
+        result = await pool.query(
+          `SELECT ${DEVICE_COLUMNS} FROM devices WHERE patient_id = $1 ORDER BY id ASC`,
+          [req.user.patientId],
+        );
+      } else {
+        result = { rows: [] };
+      }
 
       const nowMs = now();
       res.json({

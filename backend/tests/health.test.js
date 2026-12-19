@@ -26,7 +26,7 @@ test("GET /health returns 200 and disclaimer when PostgreSQL responds", async ()
       return { rows: [{ "?column?": 1 }], rowCount: 1 };
     },
   };
-  const app = createApp({ pool: fakePool });
+  const app = createApp({ pool: fakePool, jwtSecret: "test-secret-test-secret-test-secret!!" });
 
   await withServer(app, async (baseUrl) => {
     const res = await fetch(`${baseUrl}/health`);
@@ -46,7 +46,7 @@ test("GET /health returns 503 degraded when PostgreSQL query fails", async () =>
       throw new Error("ECONNREFUSED");
     },
   };
-  const app = createApp({ pool: failingPool });
+  const app = createApp({ pool: failingPool, jwtSecret: "test-secret-test-secret-test-secret!!" });
 
   await withServer(app, async (baseUrl) => {
     const res = await fetch(`${baseUrl}/health`);

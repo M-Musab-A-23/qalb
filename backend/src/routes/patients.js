@@ -1,4 +1,5 @@
 import express from "express";
+import { assertPatientAccess } from "../auth/middleware.js";
 import { DISCLAIMER } from "../config.js";
 import {
   ApiError,
@@ -41,13 +42,41 @@ async function ensurePatientExists(pool, patientId) {
   }
 }
 
+const PATIENT_DETAIL_SQL = `
+        SELECT
+          p.id,
+          p.assigned_record,
+          p.status,
+          p.heart_rate,
+          p.last_alert_at,
+          p.last_alert_label,
+          d.id AS device_id
+        FROM patients p
+        LEFT JOIN LATERAL (
+          SELECT id
+          FROM devices
+          WHERE patient_id = p.id
+          ORDER BY last_seen_at DESC NULLS LAST, id ASC
+          LIMIT 1
+        ) d ON TRUE
+        WHERE p.id = $1
+        `;
+
 export function createPatientsRouter(pool) {
   const router = express.Router();
 
-  // GET /api/patients
+  // GET /api/patients: every patient for a clinician; a patient account
+  // sees only its own record (or none if it is not linked yet).
   router.get(
     "/",
-    asyncHandler(async (_req, res) => {
+    asyncHandler(async (req, res) => {
+      if (req.user.role !== "clinician") {
+        const rows = req.user.patientId
+          ? (await pool.query(PATIENT_DETAIL_SQL, [req.user.patientId])).rows
+          : [];
+        return res.json({ patients: rows.map(mapPatientRow), disclaimer: DISCLAIMER });
+      }
+
       const result = await pool.query(`
         SELECT
           p.id,
@@ -80,26 +109,9 @@ export function createPatientsRouter(pool) {
     "/:id",
     asyncHandler(async (req, res) => {
       const patientId = req.params.id.trim();
+      assertPatientAccess(req.user, patientId);
       const result = await pool.query(
-        `
-        SELECT
-          p.id,
-          p.assigned_record,
-          p.status,
-          p.heart_rate,
-          p.last_alert_at,
-          p.last_alert_label,
-          d.id AS device_id
-        FROM patients p
-        LEFT JOIN LATERAL (
-          SELECT id
-          FROM devices
-          WHERE patient_id = p.id
-          ORDER BY last_seen_at DESC NULLS LAST, id ASC
-          LIMIT 1
-        ) d ON TRUE
-        WHERE p.id = $1
-        `,
+        PATIENT_DETAIL_SQL,
         [patientId],
       );
 
@@ -119,6 +131,7 @@ export function createPatientsRouter(pool) {
     "/:id/ecg/latest",
     asyncHandler(async (req, res) => {
       const patientId = req.params.id.trim();
+      assertPatientAccess(req.user, patientId);
       const limit = parsePositiveInt(req.query.limit, "limit", {
         defaultValue: 20,
         max: 200,
@@ -154,6 +167,7 @@ export function createPatientsRouter(pool) {
     "/:id/ecg/history",
     asyncHandler(async (req, res) => {
       const patientId = req.params.id.trim();
+      assertPatientAccess(req.user, patientId);
       const fromTs = parseTimestampMs(req.query.from, "from");
       const toTs = parseTimestampMs(req.query.to, "to");
       const limit = parsePositiveInt(req.query.limit, "limit", {

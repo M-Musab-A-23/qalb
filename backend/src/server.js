@@ -1,17 +1,22 @@
 import http from "node:http";
-import { loadConfig } from "./config.js";
+import { loadConfig, requireJwtSecret } from "./config.js";
 import { createApp } from "./app.js";
 import { createPool } from "./db/pool.js";
 import { startMqttSubscriber } from "./mqtt/subscriber.js";
 import { createSocketGateway } from "./realtime/socket.js";
 
 const config = loadConfig();
+const jwtSecret = requireJwtSecret(config);
 const pool = createPool(config.databaseUrl);
 const httpServer = http.createServer();
-const realtime = createSocketGateway(httpServer, { corsOrigin: config.corsOrigin });
+const realtime = createSocketGateway(httpServer, {
+  corsOrigin: config.corsOrigin,
+  jwtSecret,
+});
 let mqttSub = null;
 const app = createApp({
   pool,
+  jwtSecret,
   corsOrigin: config.corsOrigin,
   realtime,
   brokerStatus: () => mqttSub?.status() ?? null,
