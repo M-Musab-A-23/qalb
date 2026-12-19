@@ -2,7 +2,8 @@ export type AuthErrorCode =
   | "invalid_input"
   | "email_taken"
   | "invalid_credentials"
-  | "storage_unavailable";
+  | "storage_unavailable"
+  | "server_unavailable";
 
 export type AuthFieldErrors = {
   name?: string;
