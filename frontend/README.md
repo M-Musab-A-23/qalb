@@ -33,7 +33,9 @@ history; every page shows an empty state until there is data.
 | Clinician | `clinician@demo.qalb` | `demo-clinician-2025` | all patients |
 | Patient | `patient@demo.qalb` | `demo-patient-2025` | patient `P-0042`, device `ESP32-01` |
 
-The demo buttons skip the password. While a demo account is active the
+The demo buttons sign in to these accounts for you. They are ordinary backend
+accounts created by `npm run seed` in `backend/`; their passwords are public,
+so do not seed them on a deployment anyone else can reach. While a demo account is active the
 sidebar shows a small "Demo" badge. Unauthenticated visitors are redirected to
 `/login`, and a patient who opens a clinician-only page is sent back to the
 live monitor.
@@ -281,7 +283,7 @@ The result schema is documented in `../ml/README.md` and parsed in
 ## How it is put together
 
 ```
-src/lib/auth        AuthService interface, local stand-in, demo accounts, role rules
+src/lib/auth        AuthService interface, backend auth client, token storage, demo accounts, role rules
 src/lib/data        data access: role scoped getters and the per-user history
 src/lib/analysis    result schema, parsing, upload checks, API client, summaries
 src/lib/live        LiveFeed interface, replay and simulated feeds, buffer, state, record mapping
@@ -291,18 +293,20 @@ src/app/api/live    streaming route handlers that proxy the replay to the browse
 src/components      auth, shell, analyze, results, history, live, dashboard, ui primitives
 ```
 
-**Accounts are a local stand-in.** `src/lib/auth` defines one interface
-(`register`, `login`, `loginDemo`, `logout`, `currentUser`). The local
-implementation keeps accounts in the browser's `localStorage`, with passwords
-stored only as salted PBKDF2 hashes made with WebCrypto. This is for the demo
-and for trying the app on one machine: anyone with access to the browser can
-read the stored accounts, and data does not follow you between browsers. To
-use a real backend, implement `AuthService` and return it from `getAuth()` in
-`src/lib/auth/index.ts`; no page imports the local implementation.
+**Accounts live on the backend.** `src/lib/auth` defines one interface
+(`register`, `login`, `loginDemo`, `logout`, `currentUser`), implemented in
+`remote.ts` against `POST /api/auth/login`, `POST /api/auth/register` and
+`GET /api/auth/me`. The backend hashes passwords with scrypt and issues a
+signed token (JWT, 12 hours). The token is kept in `localStorage` for "keep me
+signed in", otherwise in `sessionStorage`, and is sent as
+`Authorization: Bearer` on every REST call and in the Socket.IO handshake. The
+backend takes the role and patient from the token and scopes every response,
+so changing anything in the browser cannot reveal another patient's data. A 401
+from any request signs the user out.
 
-**History is stored per user in `localStorage`** behind async functions in
-`src/lib/data`. If a trace is too large to store, the result is kept without
-it and the history shows the beat timeline.
+**History is stored on the backend**, owned by the account that saved it.
+"Clear all" removes only your own analyses. There is no browser-storage
+fallback for history: without the backend nobody can be signed in.
 
 ## Checks
 
