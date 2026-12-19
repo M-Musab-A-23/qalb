@@ -29,8 +29,30 @@ test("parseCleanEcgMessage accepts a valid 120 Hz edge payload", () => {
     ts: 1730000000123,
     fs: 120,
     seq: 42,
+    bootId: "",
+    t0S: null,
+    streamId: null,
     samples: [-0.12, 0.05, 0.84],
   });
+});
+
+test("parseCleanEcgMessage accepts optional boot_id, t0_s, and stream_id", () => {
+  const payload = JSON.stringify({
+    patient_id: "P-0042",
+    device_id: "ESP32-01",
+    ts: 1730000000123,
+    fs: 120,
+    seq: 0,
+    boot_id: 987654,
+    t0_s: 12.5,
+    stream_id: "abcd1234",
+    samples: [0.1, 0.2],
+  });
+
+  const parsed = parseCleanEcgMessage(payload);
+  assert.equal(parsed.bootId, "987654");
+  assert.equal(parsed.t0S, 12.5);
+  assert.equal(parsed.streamId, "abcd1234");
 });
 
 test("parseCleanEcgMessage rejects malformed or invalid payloads", () => {
@@ -65,7 +87,7 @@ test("parseCleanEcgMessage rejects malformed or invalid payloads", () => {
   );
 });
 
-test("persistCleanEcgBatch upserts patient/device and skips duplicate (patient_id, device_id, seq)", async () => {
+test("persistCleanEcgBatch deduplicates identical messages and allows seq reuse after reboot", async () => {
   const seenKeys = new Set();
   const queries = [];
   const fakePool = {
@@ -74,12 +96,13 @@ test("persistCleanEcgBatch upserts patient/device and skips duplicate (patient_i
         async query(sql, params = []) {
           queries.push(sql);
           if (sql.includes("INSERT INTO ecg_batches")) {
-            const key = `${params[0]}:${params[1]}:${params[4]}`;
+            // params: patient_id, device_id, ts, fs, seq, boot_id, stream_t0, stream_id, samples
+            const key = `${params[0]}:${params[1]}:${params[5]}:${params[4]}:${params[2]}`;
             if (seenKeys.has(key)) {
               return { rowCount: 0, rows: [] };
             }
             seenKeys.add(key);
-            return { rowCount: 1, rows: [{ id: 101 }] };
+            return { rowCount: 1, rows: [{ id: seenKeys.size + 100 }] };
           }
           return { rowCount: 1, rows: [] };
         },
@@ -94,6 +117,9 @@ test("persistCleanEcgBatch upserts patient/device and skips duplicate (patient_i
     ts: 1730000000123,
     fs: 120,
     seq: 7,
+    bootId: "boot-1",
+    t0S: 1.75,
+    streamId: "stream-a",
     samples: [0.1, 0.2, 0.3],
   };
 
@@ -104,7 +130,17 @@ test("persistCleanEcgBatch upserts patient/device and skips duplicate (patient_i
   const duplicate = await persistCleanEcgBatch(fakePool, batch, "qalb/patient/P-0042/ecg/clean");
   assert.equal(duplicate.inserted, false);
   assert.equal(duplicate.batchId, null);
-  assert.ok(queries.some((q) => q.includes("ON CONFLICT (patient_id, device_id, seq) DO NOTHING")));
+
+  const afterReboot = await persistCleanEcgBatch(
+    fakePool,
+    { ...batch, bootId: "boot-2", ts: 1730000005000 },
+    "qalb/patient/P-0042/ecg/clean",
+  );
+  assert.equal(afterReboot.inserted, true);
+  assert.equal(afterReboot.bootId, "boot-2");
+  assert.ok(
+    queries.some((q) => q.includes("ON CONFLICT (patient_id, device_id, boot_id, seq, ts) DO NOTHING")),
+  );
 });
 
 test("002_ecg_batches_unique.sql defines unique constraint on (patient_id, device_id, seq)", async () => {
@@ -231,4 +267,6 @@ test("persistMlResults updates patient heart_rate/status and inserts mapped aler
   assert.equal(persisted.persistedAlerts[0].severity, "critical");
   assert.equal(persisted.persistedAlerts[0].title, "Ventricular Couplet");
   assert.equal(persisted.persistedAlerts[0].note, "93% confidence");
+  assert.equal(persisted.persistedAlerts[0].source, "mqtt-edge");
+  assert.equal(typeof persisted.persistedAlerts[0].createdAt, "string");
 });

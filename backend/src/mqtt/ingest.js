@@ -4,7 +4,7 @@ import { formatClockTime } from "../routes/utils.js";
 /**
  * Persist a validated cleaned ECG batch to PostgreSQL.
  * Upserts patient & device metadata and inserts the batch with
- * ON CONFLICT (patient_id, device_id, seq) DO NOTHING.
+ * ON CONFLICT (patient_id, device_id, boot_id, seq, ts) DO NOTHING.
  */
 export async function persistCleanEcgBatch(pool, batch, mqttTopic = null) {
   const client = await pool.connect();
@@ -32,9 +32,9 @@ export async function persistCleanEcgBatch(pool, batch, mqttTopic = null) {
     );
 
     const insertResult = await client.query(
-      `INSERT INTO ecg_batches (patient_id, device_id, ts, fs, seq, samples)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-       ON CONFLICT (patient_id, device_id, seq) DO NOTHING
+      `INSERT INTO ecg_batches (patient_id, device_id, ts, fs, seq, boot_id, stream_t0, stream_id, samples)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+       ON CONFLICT (patient_id, device_id, boot_id, seq, ts) DO NOTHING
        RETURNING id`,
       [
         batch.patientId,
@@ -42,6 +42,9 @@ export async function persistCleanEcgBatch(pool, batch, mqttTopic = null) {
         batch.ts,
         batch.fs,
         batch.seq,
+        batch.bootId ?? "",
+        batch.t0S ?? null,
+        batch.streamId ?? null,
         JSON.stringify(batch.samples),
       ],
     );
@@ -55,6 +58,7 @@ export async function persistCleanEcgBatch(pool, batch, mqttTopic = null) {
       patientId: batch.patientId,
       deviceId: batch.deviceId,
       seq: batch.seq,
+      bootId: batch.bootId ?? "",
       sampleCount: batch.samples.length,
     };
   } catch (error) {
@@ -153,6 +157,10 @@ export async function persistMlResults(pool, mlResult) {
       );
 
       const row = inserted.rows[0];
+      const createdAt =
+        row.created_at instanceof Date
+          ? row.created_at.toISOString()
+          : new Date(row.created_at).toISOString();
       persistedAlerts.push({
         id: row.id,
         patientId: row.patient_id,
@@ -164,6 +172,8 @@ export async function persistMlResults(pool, mlResult) {
         detail: row.detail ?? "",
         note: row.note ?? "",
         message: row.detail ?? row.title,
+        source: row.source,
+        createdAt,
         time: formatClockTime(row.created_at) ?? "00:00:00",
         acknowledged: Boolean(row.acknowledged),
       });
@@ -175,6 +185,7 @@ export async function persistMlResults(pool, mlResult) {
       patientId: mlResult.patientId,
       deviceId: mlResult.deviceId,
       ts: mlResult.ts,
+      streamId: mlResult.streamId ?? null,
       heartRate,
       rhythm: mlResult.rhythm,
       quality: mlResult.qualityScore,
