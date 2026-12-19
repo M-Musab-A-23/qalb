@@ -31,6 +31,7 @@ mqttSub = startMqttSubscriber({
   pool,
   onBatchPersisted: (persisted) => realtime.emitEcgBatch(persisted),
   onMlResultsPersisted: (persisted) => realtime.emitMlResults(persisted),
+  onDeviceSeen: (device) => realtime.emitDeviceSeen(device),
 });
 
 httpServer.listen(config.port, () => {

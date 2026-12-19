@@ -164,6 +164,28 @@ export function createSocketGateway(
       });
     },
 
+    /** A device that sent data but is not paired: only clinicians hear about it. */
+    emitDeviceSeen(device) {
+      if (!device || !device.id) return;
+      io.to("clinician:all").emit("device", {
+        id: device.id,
+        patientId: "",
+        connected: true,
+        sampleRate: device.sampleRate,
+        mqttTopic: device.mqttTopic ?? "",
+        lastMessageSeconds: 0,
+        lastSeenAt: device.lastSeenAt ?? new Date().toISOString(),
+      });
+    },
+
+    /** A device was paired or unpaired from the UI. */
+    emitDeviceUpdated(device) {
+      if (!device || !device.id) return;
+      let target = io.to("clinician:all");
+      if (device.patientId) target = target.to(`patient:${device.patientId}`);
+      target.emit("device", device);
+    },
+
     emitAlert(alert) {
       if (!alert || !alert.patientId) {
         return;

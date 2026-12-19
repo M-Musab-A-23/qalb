@@ -104,6 +104,9 @@ test("persistCleanEcgBatch deduplicates identical messages and allows seq reuse 
             seenKeys.add(key);
             return { rowCount: 1, rows: [{ id: seenKeys.size + 100 }] };
           }
+          if (sql.includes("INSERT INTO devices")) {
+            return { rowCount: 1, rows: [{ patient_id: "P-0042", last_seen_at: new Date() }] };
+          }
           return { rowCount: 1, rows: [] };
         },
         release() {},
@@ -225,6 +228,9 @@ test("persistMlResults updates patient heart_rate/status and inserts mapped aler
               ],
             };
           }
+          if (sql.includes("SELECT patient_id FROM devices")) {
+            return { rowCount: 1, rows: [{ patient_id: "P-0042" }] };
+          }
           return { rowCount: 1, rows: [] };
         },
         release() {},
@@ -255,7 +261,7 @@ test("persistMlResults updates patient heart_rate/status and inserts mapped aler
     ],
   });
 
-  const patientUpsert = queries.find((q) => q.sql.includes("INSERT INTO patients"));
+  const patientUpsert = queries.find((q) => q.sql.includes("UPDATE patients"));
   assert.ok(patientUpsert);
   assert.equal(patientUpsert.params[0], "P-0042");
   assert.equal(patientUpsert.params[1], "critical");

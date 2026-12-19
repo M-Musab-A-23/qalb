@@ -58,7 +58,7 @@ export function createApp({
 
   app.use("/api/patients", createPatientsRouter(pool));
   app.use("/api/alerts", createAlertsRouter(pool, { realtime }));
-  app.use("/api/devices", createDevicesRouter(pool, { now }));
+  app.use("/api/devices", createDevicesRouter(pool, { now, realtime }));
   app.use("/api/broker", createBrokerRouter(pool, { brokerStatus, now }));
   app.use("/api/analyses", createAnalysesRouter(pool));
 

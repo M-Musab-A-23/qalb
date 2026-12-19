@@ -19,6 +19,7 @@ export function startMqttSubscriber({
   connectFn = mqtt.connect,
   onBatchPersisted = null,
   onMlResultsPersisted = null,
+  onDeviceSeen = null,
 }) {
   const client = connectFn(brokerUrl, {
     clientId: `qalb-backend-${process.pid}`,
@@ -27,6 +28,13 @@ export function startMqttSubscriber({
   });
 
   let connected = false;
+  // Log pairing problems once per device instead of on every batch.
+  const warnedDevices = new Set();
+  function warnOnce(key, message) {
+    if (warnedDevices.has(key)) return;
+    warnedDevices.add(key);
+    logger.warn(message);
+  }
   let lastMessageAt = null;
   let messageCount = 0;
 
@@ -72,6 +80,13 @@ export function startMqttSubscriber({
       if (receivedTopic.endsWith("/ml/results")) {
         const mlResult = parseMlResultsMessage(payload);
         const persisted = await persistMlResults(pool, mlResult);
+        if (persisted === null) {
+          warnOnce(
+            `ml-unpaired:${mlResult.deviceId}`,
+            `[mqtt] Ignoring ML results from unpaired device ${mlResult.deviceId}`,
+          );
+          return;
+        }
         logger.log(
           `[mqtt] Stored ML result patient=${persisted.patientId} hr=${persisted.heartRate} rhythm=${persisted.rhythm} alerts=${persisted.persistedAlerts.length}`,
         );
@@ -83,6 +98,31 @@ export function startMqttSubscriber({
 
       const batch = parseCleanEcgMessage(payload);
       const result = await persistCleanEcgBatch(pool, batch, receivedTopic);
+      if (result.unpaired) {
+        warnOnce(
+          `unpaired:${result.deviceId}`,
+          `[mqtt] Device ${result.deviceId} is not paired to a patient; its data is not stored ` +
+            `(message claimed patient ${result.claimedPatientId}). Pair it from the Devices page.`,
+        );
+        if (typeof onDeviceSeen === "function") {
+          onDeviceSeen({
+            id: result.deviceId,
+            sampleRate: batch.fs,
+            mqttTopic: receivedTopic,
+            lastSeenAt: result.lastSeenAt,
+          });
+        }
+        return;
+      }
+      warnedDevices.delete(`unpaired:${result.deviceId}`);
+      warnedDevices.delete(`ml-unpaired:${result.deviceId}`);
+      if (result.claimedPatientId !== result.patientId) {
+        warnOnce(
+          `mismatch:${result.deviceId}:${result.patientId}`,
+          `[mqtt] Device ${result.deviceId} claims patient ${result.claimedPatientId} but is paired ` +
+            `to ${result.patientId}; using the pairing.`,
+        );
+      }
       if (result.inserted) {
         logger.log(
           `[mqtt] Stored batch id=${result.batchId} patient=${result.patientId} device=${result.deviceId} seq=${result.seq} samples=${result.sampleCount}`,
@@ -90,6 +130,7 @@ export function startMqttSubscriber({
         if (typeof onBatchPersisted === "function") {
           onBatchPersisted({
             ...batch,
+            patientId: result.patientId,
             batchId: result.batchId,
           });
         }
