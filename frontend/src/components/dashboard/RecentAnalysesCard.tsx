@@ -25,9 +25,13 @@ export function RecentAnalysesCard({
 
   useEffect(() => {
     let active = true;
-    void listAnalyses(userId).then((list) => {
-      if (active) setItems(list.slice(0, SHOWN));
-    });
+    listAnalyses(userId)
+      .then((list) => {
+        if (active) setItems(list.slice(0, SHOWN));
+      })
+      .catch(() => {
+        if (active) setItems([]);
+      });
     return () => {
       active = false;
     };

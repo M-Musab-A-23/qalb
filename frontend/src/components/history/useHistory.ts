@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { demoAccounts } from "@/lib/auth";
+import { DEMO_PATIENT_ID } from "@/lib/auth";
 import {
   clearAnalyses,
   deleteAnalysis,
@@ -16,10 +16,12 @@ type State =
 
 async function fetchState(userId: string, includeDemoPatient: boolean): Promise<State> {
   try {
-    const [items, demoItems] = await Promise.all([
+    const [items, patientItems] = await Promise.all([
       listAnalyses(userId),
-      includeDemoPatient ? listAnalyses(demoAccounts.patient.id) : Promise.resolve([]),
+      includeDemoPatient ? listAnalyses(userId, DEMO_PATIENT_ID) : Promise.resolve([]),
     ]);
+    // Analyses about the demo patient saved by someone else (read-only here).
+    const demoItems = patientItems.filter((item) => item.userId !== userId);
     return { status: "ready", items, demoItems };
   } catch {
     return { status: "error", message: "Your history could not be loaded." };
@@ -47,16 +49,16 @@ export function useHistory(userId: string, includeDemoPatient: boolean) {
 
   const remove = useCallback(
     async (id: string) => {
-      await deleteAnalysis(userId, id);
+      await deleteAnalysis(id);
       setVersion((value) => value + 1);
     },
-    [userId],
+    [],
   );
 
   const clearAll = useCallback(async () => {
-    await clearAnalyses(userId);
+    await clearAnalyses();
     setVersion((value) => value + 1);
-  }, [userId]);
+  }, []);
 
   return { state, remove, clearAll };
 }

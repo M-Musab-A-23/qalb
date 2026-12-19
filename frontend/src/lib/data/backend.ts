@@ -55,6 +55,10 @@ export function mapAlertItem(alert: AlertItem): AlertItem {
 
 export type BackendAnalysisRecord = {
   id: string;
+  /** Account that saved the analysis. */
+  ownerId: string | null;
+  /** True when the signed-in account owns it (and so may delete it). */
+  mine?: boolean;
   patientId: string | null;
   fileName: string;
   createdAt: string;
@@ -69,7 +73,7 @@ function mapAnalysisRecord(
 ): StoredAnalysis {
   return {
     id: row.id,
-    userId: row.patientId ?? fallbackUserId,
+    userId: row.ownerId ?? fallbackUserId,
     fileName: row.fileName,
     createdAt: row.createdAt,
     result: row.result,
@@ -274,6 +278,16 @@ export async function deleteAnalysisApi(
     if (error instanceof BackendError && error.status === 404) return;
     throw error;
   }
+}
+
+/** Deletes every analysis the signed-in account owns, in one call. */
+export async function clearAnalysesApi(fetchImpl?: typeof fetch): Promise<number> {
+  const data = await requestJson<{ deleted: number }>(
+    "/api/analyses",
+    { method: "DELETE" },
+    fetchImpl,
+  );
+  return data.deleted;
 }
 
 /**

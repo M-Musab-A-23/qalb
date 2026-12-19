@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchPatients, setDevicePairingApi } from "@/lib/data/backend";
+import { clearAnalysesApi, fetchPatients, setDevicePairingApi } from "@/lib/data/backend";
 import { demoAccounts } from "./demo";
 import { AuthError } from "./errors";
 import { createRemoteAuth } from "./remote";
@@ -165,6 +165,14 @@ describe("authenticated data requests", () => {
     const { impl, calls } = fakeFetch(() => json({ patients: [] }));
     await fetchPatients(impl);
     expect(new Headers(calls[0].init?.headers).get("Authorization")).toBe("Bearer abc");
+  });
+
+  it("clear analyses in one DELETE call", async () => {
+    const { impl, calls } = fakeFetch(() => json({ deleted: 3 }));
+    expect(await clearAnalysesApi(impl)).toBe(3);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toMatch(/\/api\/analyses$/);
+    expect(calls[0].init?.method).toBe("DELETE");
   });
 
   it("pair and unpair devices through the pairing endpoint", async () => {
