@@ -63,10 +63,22 @@ function clock(ms: number): string {
 }
 
 export const SOURCE_LABELS: Record<AlertSource, string> = {
+  "mqtt-edge": "Live device",
   "live-socket": "Live device",
   "live-replay": "Live replay",
   simulated: "Simulated",
 };
+
+/** Alerts shown in the live monitor for one patient (excludes seeded demo alerts without a source). */
+export function filterLiveAlerts(
+  alerts: AlertItem[],
+  patientId: string | null,
+): AlertItem[] {
+  if (!patientId) return [];
+  return alerts.filter(
+    (alert) => alert.patientId === patientId && alert.source !== undefined,
+  );
+}
 
 export function createLiveAlertStore(options: LiveAlertStoreOptions = {}): LiveAlertStore {
   const { cooldownMs = 60_000, max = 100, now = Date.now } = options;

@@ -12,6 +12,7 @@ import { TopBar } from "@/components/shell/TopBar";
 import { AlertBanner } from "@/components/ui/AlertBanner";
 import { DeviceChip } from "@/components/ui/DeviceChip";
 import {
+  filterLiveAlerts,
   recordLiveAlert,
   type AlertSource,
   type Device,
@@ -73,6 +74,7 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
 
   const onAlert = useCallback(
     (alert: LiveAlert, kind: FeedKind) => {
+      if (kind === "socket") return;
       if (!activeId) return;
       recordLiveAlert({
         patientId: activeId,
@@ -113,6 +115,7 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
   );
 
   const roster = useRoster(rosterSources, activeId, (source, alert, kind) => {
+    if (kind === "socket") return;
     recordLiveAlert({
       patientId: source.patientId,
       deviceId: source.deviceId,
@@ -140,9 +143,7 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
     (alert) =>
       alert.severity === "critical" && !alert.acknowledged && !dismissed.includes(alert.id),
   );
-  const liveForPatient = alerts.filter(
-    (alert) => alert.source !== undefined && alert.patientId === activeId,
-  );
+  const liveForPatient = filterLiveAlerts(alerts, activeId);
 
   const rows: RosterRow[] = rosterSources.map((source) => {
     const active = source.patientId === activeId;

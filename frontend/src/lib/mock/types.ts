@@ -32,6 +32,8 @@ export type BrokerStatus = {
   totalClients: number;
   qos: number;
   transport: string;
+  brokerUrl?: string;
+  lastMessageAt?: string | null;
 };
 
 export type AlertStats = {
@@ -41,7 +43,7 @@ export type AlertStats = {
 };
 
 /** Where an alert came from. Seeded demo alerts have no source. */
-export type AlertSource = "live-socket" | "live-replay" | "simulated";
+export type AlertSource = "mqtt-edge" | "live-socket" | "live-replay" | "simulated";
 
 export type AlertItem = {
   id: string;
@@ -55,6 +57,8 @@ export type AlertItem = {
   /** Local time of day, HH:MM:SS. */
   time: string;
   acknowledged: boolean;
+  /** ISO timestamp from backend when available. */
+  createdAt?: string;
   /** Set on alerts raised by a live feed during this session. */
   source?: AlertSource;
 };

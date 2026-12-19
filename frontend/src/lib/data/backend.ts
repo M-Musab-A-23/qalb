@@ -1,5 +1,5 @@
 import type { NewAnalysis, StoredAnalysis } from "./analyses";
-import type { AlertItem, Device, Patient } from "@/lib/mock";
+import type { AlertItem, BrokerStatus, Device, Patient } from "@/lib/mock";
 
 export const DEFAULT_BACKEND_URL = "http://localhost:4000";
 const REQUEST_TIMEOUT_MS = 8000;
@@ -32,8 +32,25 @@ export type EcgBatch = {
   ts: number;
   fs: number;
   seq: number;
+  t0?: number | null;
+  streamId?: string | null;
   samples: number[];
 };
+
+function formatLocalClock(iso: string | undefined, fallback: string): string {
+  if (!iso) return fallback;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return fallback;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export function mapAlertItem(alert: AlertItem): AlertItem {
+  return {
+    ...alert,
+    time: formatLocalClock(alert.createdAt, alert.time),
+  };
+}
 
 export type BackendAnalysisRecord = {
   id: string;
@@ -144,6 +161,12 @@ export async function fetchDevices(fetchImpl?: typeof fetch): Promise<Device[]> 
   return data.devices;
 }
 
+export async function fetchBrokerStatus(
+  fetchImpl?: typeof fetch,
+): Promise<BrokerStatus> {
+  return requestJson<BrokerStatus>("/api/broker", {}, fetchImpl);
+}
+
 export async function fetchAlerts(
   params: { patientId?: string; limit?: number } = {},
   fetchImpl?: typeof fetch,
@@ -157,7 +180,7 @@ export async function fetchAlerts(
     {},
     fetchImpl,
   );
-  return data.alerts;
+  return data.alerts.map(mapAlertItem);
 }
 
 export async function acknowledgeAlertApi(
@@ -169,7 +192,7 @@ export async function acknowledgeAlertApi(
     { method: "PATCH" },
     fetchImpl,
   );
-  return data.alert;
+  return mapAlertItem(data.alert);
 }
 
 export async function fetchAnalysesApi(
