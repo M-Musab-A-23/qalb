@@ -70,10 +70,19 @@ uvicorn api:app --host 0.0.0.0 --port 8000
 ```bash
 cd backend
 cp .env.example .env            # adjust DATABASE_URL, CORS_ORIGIN, MQTT_BROKER_URL if needed
+# set JWT_SECRET in .env (required, 32+ chars):
+node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 npm install
 npm run migrate                 # applies SQL migrations in src/db/migrations/
+npm run seed                    # demo patients, paired devices and the two demo accounts (safe to re-run)
 npm start                       # starts REST API + Socket.IO on http://localhost:4000
 ```
+
+Accounts live in the backend. Sign-in, the demo buttons and every API call need
+the backend running; the demo buttons work after `npm run seed`. A device is
+paired to a patient in the database (Devices page, clinicians only); an ESP32
+that is not paired shows up under "Available devices" and its data is not
+stored until a clinician pairs it.
 
 Verify health: `curl http://localhost:4000/health`
 
