@@ -1,11 +1,17 @@
 import crypto from "node:crypto";
 import express from "express";
+import { assertPatientAccess } from "../auth/middleware.js";
 import { DISCLAIMER } from "../config.js";
 import { ApiError, asyncHandler, parsePositiveInt } from "./utils.js";
 
-function mapAnalysisRow(row) {
+const ANALYSIS_COLUMNS =
+  "id, owner_id, patient_id, file_name, result_json, signal_json, created_at";
+
+function mapAnalysisRow(row, user) {
   return {
     id: row.id,
+    ownerId: row.owner_id ?? null,
+    mine: Boolean(user) && row.owner_id === user.id,
     patientId: row.patient_id ?? null,
     fileName: row.file_name,
     createdAt:
@@ -75,41 +81,55 @@ function validateCreateAnalysisBody(body) {
   };
 }
 
+/**
+ * Whether the user may read this analysis: their own, or one about a patient
+ * they can see (any patient for a clinician, their own record for a patient).
+ */
+function canRead(user, row) {
+  if (row.owner_id && row.owner_id === user.id) return true;
+  if (!row.patient_id) return false;
+  if (user.role === "clinician") return true;
+  return Boolean(user.patientId) && row.patient_id === user.patientId;
+}
+
 export function createAnalysesRouter(pool) {
   const router = express.Router();
 
-  // GET /api/analyses?patientId=&limit=
+  // GET /api/analyses?limit=           the caller's own analyses
+  // GET /api/analyses?patientId=&limit= analyses about one patient, by anyone,
+  //                                     for a user allowed to see that patient
   router.get(
     "/",
     asyncHandler(async (req, res) => {
-      const conditions = [];
-      const params = [];
-
-      if (req.query.patientId !== undefined && req.query.patientId !== "") {
-        params.push(String(req.query.patientId).trim());
-        conditions.push(`patient_id = $${params.length}`);
-      }
-
       const limit = parsePositiveInt(req.query.limit, "limit", {
         defaultValue: 50,
         max: 200,
       });
-      params.push(limit);
 
-      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      let where;
+      let key;
+      if (req.query.patientId !== undefined && req.query.patientId !== "") {
+        key = String(req.query.patientId).trim();
+        assertPatientAccess(req.user, key);
+        where = "patient_id = $1";
+      } else {
+        key = req.user.id;
+        where = "owner_id = $1";
+      }
+
       const result = await pool.query(
         `
-        SELECT id, patient_id, file_name, result_json, signal_json, created_at
+        SELECT ${ANALYSIS_COLUMNS}
         FROM analyses
-        ${whereClause}
+        WHERE ${where}
         ORDER BY created_at DESC, id DESC
-        LIMIT $${params.length}
+        LIMIT $2
         `,
-        params,
+        [key, limit],
       );
 
       res.json({
-        analyses: result.rows.map(mapAnalysisRow),
+        analyses: result.rows.map((row) => mapAnalysisRow(row, req.user)),
         disclaimer: DISCLAIMER,
       });
     }),
@@ -121,38 +141,38 @@ export function createAnalysesRouter(pool) {
     asyncHandler(async (req, res) => {
       const analysisId = req.params.id.trim();
       const result = await pool.query(
-        `
-        SELECT id, patient_id, file_name, result_json, signal_json, created_at
-        FROM analyses
-        WHERE id = $1
-        `,
+        `SELECT ${ANALYSIS_COLUMNS} FROM analyses WHERE id = $1`,
         [analysisId],
       );
 
-      if (result.rowCount === 0) {
+      const row = result.rows[0];
+      if (!row || !canRead(req.user, row)) {
         throw new ApiError(404, `Analysis '${analysisId}' not found`);
       }
 
       res.json({
-        analysis: mapAnalysisRow(result.rows[0]),
+        analysis: mapAnalysisRow(row, req.user),
         disclaimer: DISCLAIMER,
       });
     }),
   );
 
-  // POST /api/analyses
+  // POST /api/analyses: the owner is always the caller. A patient's analyses
+  // are always about their own record, whatever the body says.
   router.post(
     "/",
     asyncHandler(async (req, res) => {
       const payload = validateCreateAnalysisBody(req.body);
+      const patientId =
+        req.user.role === "clinician" ? payload.patientId : req.user.patientId;
 
-      if (payload.patientId !== null) {
+      if (patientId !== null) {
         const patientCheck = await pool.query(
           "SELECT id FROM patients WHERE id = $1",
-          [payload.patientId],
+          [patientId],
         );
         if (patientCheck.rowCount === 0) {
-          throw new ApiError(404, `Patient '${payload.patientId}' not found`);
+          throw new ApiError(404, `Patient '${patientId}' not found`);
         }
       }
 
@@ -160,13 +180,14 @@ export function createAnalysesRouter(pool) {
       try {
         result = await pool.query(
           `
-          INSERT INTO analyses (id, patient_id, file_name, result_json, signal_json)
-          VALUES ($1, $2, $3, $4::jsonb, $5::jsonb)
-          RETURNING id, patient_id, file_name, result_json, signal_json, created_at
+          INSERT INTO analyses (id, owner_id, patient_id, file_name, result_json, signal_json)
+          VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
+          RETURNING ${ANALYSIS_COLUMNS}
           `,
           [
             payload.id,
-            payload.patientId,
+            req.user.id,
+            patientId,
             payload.fileName,
             JSON.stringify(payload.result),
             payload.signal ? JSON.stringify(payload.signal) : null,
@@ -180,20 +201,35 @@ export function createAnalysesRouter(pool) {
       }
 
       res.status(201).json({
-        analysis: mapAnalysisRow(result.rows[0]),
+        analysis: mapAnalysisRow(result.rows[0], req.user),
         disclaimer: DISCLAIMER,
       });
     }),
   );
 
-  // DELETE /api/analyses/:id
+  // DELETE /api/analyses: clear the caller's own analyses in one call.
+  router.delete(
+    "/",
+    asyncHandler(async (req, res) => {
+      const result = await pool.query(
+        "DELETE FROM analyses WHERE owner_id = $1",
+        [req.user.id],
+      );
+      res.json({
+        deleted: result.rowCount ?? 0,
+        disclaimer: DISCLAIMER,
+      });
+    }),
+  );
+
+  // DELETE /api/analyses/:id: only the owner may delete.
   router.delete(
     "/:id",
     asyncHandler(async (req, res) => {
       const analysisId = req.params.id.trim();
       const result = await pool.query(
-        "DELETE FROM analyses WHERE id = $1 RETURNING id",
-        [analysisId],
+        "DELETE FROM analyses WHERE id = $1 AND owner_id = $2 RETURNING id",
+        [analysisId, req.user.id],
       );
 
       if (result.rowCount === 0) {
