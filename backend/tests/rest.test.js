@@ -480,7 +480,7 @@ test("POST /api/analyses maps duplicate key (23505) to 409 and oversized payload
   });
 });
 
-test("GET /api/alerts maps AlertSource to frontend-compatible values and omits backend-only sources", async () => {
+test("GET /api/alerts returns mqtt-edge source along with alert metadata", async () => {
   const pool = {
     async query() {
       return {
@@ -524,8 +524,39 @@ test("GET /api/alerts maps AlertSource to frontend-compatible values and omits b
     const res = await fetch(`${baseUrl}/api/alerts`);
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.equal("source" in body.alerts[0], false);
+    assert.equal(body.alerts[0].source, "mqtt-edge");
+    assert.equal(body.alerts[0].alertType, "ventricular_run");
+    assert.equal(body.alerts[0].confidence, 0.9);
+    assert.equal(body.alerts[0].createdAt, "2026-11-27T14:32:08.000Z");
     assert.equal(body.alerts[1].source, "live-replay");
+  });
+});
+
+test("GET /api/broker reports real subscriber status and connected device counts", async () => {
+  const fixedNow = new Date("2026-11-27T14:35:05.000Z").getTime();
+  const app = createApp({
+    pool: createMockDbPool(),
+    now: () => fixedNow,
+    brokerStatus: () => ({
+      connected: true,
+      brokerUrl: "mqtt://broker.hivemq.com:1883",
+      lastMessageAt: "2026-11-27T14:35:00.000Z",
+      messageCount: 42,
+    }),
+  });
+
+  await withServer(app, async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/broker`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.online, true);
+    assert.equal(body.brokerUrl, "mqtt://broker.hivemq.com:1883");
+    assert.equal(body.qos, 0);
+    assert.equal(body.transport, "TCP (unencrypted)");
+    assert.equal(body.connectedClients, 1);
+    assert.equal(body.totalClients, 2);
+    assert.equal(body.lastMessageAt, "2026-11-27T14:35:00.000Z");
+    assert.equal(body.messageCount, 42);
   });
 });
 
