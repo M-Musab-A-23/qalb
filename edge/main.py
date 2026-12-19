@@ -8,6 +8,9 @@ import sys
 import time
 
 import paho.mqtt.client as mqtt
+from dotenv import load_dotenv
+
+load_dotenv()
 
 from ml_client import create_ml_infer_fn
 from processor import EdgeProcessor, MessageValidationError
