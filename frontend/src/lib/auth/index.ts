@@ -1,5 +1,6 @@
-import { createLocalAuth } from "./local";
-import { createBrowserStore } from "./storage";
+import { getBackendUrl } from "@/lib/data/backend";
+import { resetSharedSocket } from "@/lib/live/socket-client";
+import { createRemoteAuth } from "./remote";
 import type { AuthService } from "./types";
 
 export { canAccess, DEFAULT_PATH } from "./access";
@@ -16,13 +17,14 @@ export type {
 let service: AuthService | null = null;
 
 /**
- * The auth service the app uses. To move to a real backend, return a
- * different AuthService here; pages only depend on the interface.
+ * The auth service the app uses: accounts live on the backend, which checks
+ * passwords, assigns roles and issues the token every API call carries.
  */
 export function getAuth(): AuthService {
-  service ??= createLocalAuth({
-    persistent: createBrowserStore(localStorage),
-    temporary: createBrowserStore(sessionStorage),
+  service ??= createRemoteAuth({
+    baseUrl: getBackendUrl,
+    // A socket opened for the previous account must not stay open.
+    onSessionChange: resetSharedSocket,
   });
   return service;
 }

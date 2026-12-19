@@ -1,3 +1,4 @@
+import { notifyUnauthorized, readToken } from "@/lib/auth/token";
 import type { NewAnalysis, StoredAnalysis } from "./analyses";
 import type { AlertItem, BrokerStatus, Device, Patient } from "@/lib/mock";
 
@@ -77,6 +78,11 @@ function mapAnalysisRecord(
   };
 }
 
+function authHeader(): Record<string, string> {
+  const token = readToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function requestJson<T>(
   path: string,
   init: RequestInit = {},
@@ -95,9 +101,12 @@ async function requestJson<T>(
       signal: init.signal ?? controller?.signal,
       headers: {
         ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...authHeader(),
         ...init.headers,
       },
     });
+
+    if (response.status === 401) notifyUnauthorized();
 
     if (!response.ok) {
       let message = `Backend request failed with status ${response.status}`;

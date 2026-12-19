@@ -1,6 +1,7 @@
 "use client";
 
 import { io, type Socket } from "socket.io-client";
+import { readToken } from "@/lib/auth/token";
 import { getBackendUrl } from "@/lib/data/backend";
 
 let sharedSocket: Socket | null = null;
@@ -20,10 +21,22 @@ export function getSharedSocket(url: string = getBackendUrl()): Socket {
   sharedUrl = url;
   sharedSocket = io(url, {
     autoConnect: false,
+    // Read on every (re)connect, so a fresh sign-in sends the current token.
+    auth: (cb) => cb({ token: readToken() ?? "" }),
     reconnection: true,
     reconnectionDelay: 1000,
     reconnectionDelayMax: 15000,
     transports: ["websocket", "polling"],
   });
   return sharedSocket;
+}
+
+/** Drop the shared socket, e.g. after sign-in or sign-out, so the next one carries the new token. */
+export function resetSharedSocket(): void {
+  if (sharedSocket) {
+    sharedSocket.removeAllListeners();
+    sharedSocket.disconnect();
+  }
+  sharedSocket = null;
+  sharedUrl = null;
 }
