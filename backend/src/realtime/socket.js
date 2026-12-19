@@ -1,4 +1,6 @@
 import { Server } from "socket.io";
+import { canJoinRoom } from "../auth/middleware.js";
+import { verifyAccessToken } from "../auth/tokens.js";
 
 function resolveRoom(target) {
   if (typeof target === "string") {
@@ -24,46 +26,58 @@ function resolveRoom(target) {
 
 /**
  * Attach a Socket.IO v4 real-time gateway to an existing Node HTTP server.
+ * Every connection must present a valid access token in `auth.token`; the
+ * role and patient come from the token, never from the handshake.
  */
 export function createSocketGateway(
   httpServer,
-  { corsOrigin = "http://localhost:3000", logger = console } = {},
+  { corsOrigin = "http://localhost:3000", logger = console, jwtSecret } = {},
 ) {
+  if (typeof jwtSecret !== "string" || jwtSecret.length === 0) {
+    throw new Error("createSocketGateway: jwtSecret is required");
+  }
+
   const io = new Server(httpServer, {
     cors: { origin: corsOrigin },
   });
 
-  io.on("connection", (socket) => {
-    logger.log(`[socket] Client connected: ${socket.id}`);
-
-    const auth = socket.handshake.auth ?? {};
-    const query = socket.handshake.query ?? {};
-    const initialPatientId =
-      typeof auth.patientId === "string"
-        ? auth.patientId
-        : typeof query.patientId === "string"
-          ? query.patientId
-          : null;
-
-    if (initialPatientId && initialPatientId.trim()) {
-      socket.join(`patient:${initialPatientId.trim()}`);
+  io.use((socket, next) => {
+    const token = socket.handshake.auth?.token;
+    if (typeof token !== "string" || token.length === 0) {
+      return next(new Error("unauthorized"));
     }
+    try {
+      socket.data.user = verifyAccessToken(token, jwtSecret);
+      return next();
+    } catch {
+      return next(new Error("unauthorized"));
+    }
+  });
 
-    const role =
-      typeof auth.role === "string"
-        ? auth.role
-        : typeof query.role === "string"
-          ? query.role
-          : null;
+  io.on("connection", (socket) => {
+    const user = socket.data.user;
+    logger.log(`[socket] Client connected: ${socket.id} (${user.role} ${user.id})`);
 
-    if (role === "clinician") {
+    if (user.role === "clinician") {
       socket.join("clinician:all");
+    } else if (user.patientId) {
+      socket.join(`patient:${user.patientId}`);
     }
 
     socket.on("subscribe", (payload, ack) => {
       const room = resolveRoom(payload);
       if (!room) {
         const message = "Invalid subscription target";
+        if (typeof ack === "function") {
+          ack({ ok: false, error: message });
+        } else {
+          socket.emit("error", { message });
+        }
+        return;
+      }
+
+      if (!canJoinRoom(user, room)) {
+        const message = "Not allowed to subscribe to this room";
         if (typeof ack === "function") {
           ack({ ok: false, error: message });
         } else {
