@@ -101,6 +101,8 @@ describe("backend REST client", () => {
 
     const analysisRow = {
       id: "an-1",
+      ownerId: "u-1",
+      mine: true,
       patientId: "P-0042",
       fileName: "sample.csv",
       createdAt: "2026-01-01T00:00:00.000Z",
@@ -119,12 +121,13 @@ describe("backend REST client", () => {
       async () => jsonResponse({ analysis: analysisRow }, 201),
     );
     expect(saved.id).toBe("an-1");
-    expect(saved.userId).toBe("P-0042");
+    // userId is the owning account, never the patient the analysis is about.
+    expect(saved.userId).toBe("u-1");
 
     const listed = await fetchAnalysesApi("u-1", null, async () =>
-      jsonResponse({ analyses: [{ ...analysisRow, patientId: null }] }),
+      jsonResponse({ analyses: [{ ...analysisRow, ownerId: "someone-else" }] }),
     );
-    expect(listed[0].userId).toBe("u-1");
+    expect(listed[0].userId).toBe("someone-else");
 
     await expect(
       deleteAnalysisApi("an-1", async () => jsonResponse({ error: "Not found" }, 404)),

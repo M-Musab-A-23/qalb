@@ -1,15 +1,9 @@
 // Data access for the whole app. Everything is simulated for now; to use the
 // real API, replace the bodies of these functions and keep the signatures.
 import type { User } from "@/lib/auth";
-import { createBrowserStore } from "@/lib/auth/storage";
+import type { NewAnalysis, StoredAnalysis } from "./analyses";
 import {
-  createAnalysisStore,
-  type AnalysisStore,
-  type NewAnalysis,
-  type StoredAnalysis,
-} from "./analyses";
-import {
-  BackendError,
+  clearAnalysesApi,
   deleteAnalysisApi,
   fetchAnalysesApi,
   fetchAnalysisByIdApi,
@@ -154,41 +148,26 @@ export function acknowledgeAllLiveAlerts(): void {
   liveAlerts().acknowledgeAll();
 }
 
-// Analysis history. The calls are async so a real API can replace the
-// browser storage behind them without changing the pages.
-let analysisStore: AnalysisStore | null = null;
+// Analysis history lives on the backend, owned by the signed-in account.
+// There is no browser-storage fallback: without the backend nobody can be
+// signed in, and a local copy would not be tied to a verified account.
 
-function history(): AnalysisStore {
-  analysisStore ??= createAnalysisStore(createBrowserStore(localStorage));
-  return analysisStore;
-}
-
+/**
+ * The signed-in account's own analyses, or, with patientId, the analyses about
+ * that patient by anyone (the backend returns 404 if the account may not see it).
+ */
 export async function listAnalyses(
   userId: string,
   patientId?: string | null,
 ): Promise<StoredAnalysis[]> {
-  try {
-    return await fetchAnalysesApi(userId, patientId);
-  } catch (error) {
-    if (error instanceof BackendError && error.unavailable) {
-      return history().list(userId);
-    }
-    throw error;
-  }
+  return fetchAnalysesApi(userId, patientId);
 }
 
 export async function getAnalysis(
   userId: string,
   id: string,
 ): Promise<StoredAnalysis | null> {
-  try {
-    return await fetchAnalysisByIdApi(userId, id);
-  } catch (error) {
-    if (error instanceof BackendError && error.unavailable) {
-      return history().get(userId, id);
-    }
-    throw error;
-  }
+  return fetchAnalysisByIdApi(userId, id);
 }
 
 export async function saveAnalysis(
@@ -196,31 +175,14 @@ export async function saveAnalysis(
   input: NewAnalysis,
   patientId?: string | null,
 ): Promise<StoredAnalysis> {
-  try {
-    return await saveAnalysisApi(userId, input, patientId);
-  } catch (error) {
-    if (error instanceof BackendError && error.unavailable) {
-      return history().save(userId, input);
-    }
-    throw error;
-  }
+  return saveAnalysisApi(userId, input, patientId);
 }
 
-export async function deleteAnalysis(userId: string, id: string): Promise<void> {
-  try {
-    await deleteAnalysisApi(id);
-  } catch (error) {
-    if (!(error instanceof BackendError && error.unavailable)) throw error;
-  }
-  history().remove(userId, id);
+export async function deleteAnalysis(id: string): Promise<void> {
+  await deleteAnalysisApi(id);
 }
 
-export async function clearAnalyses(userId: string): Promise<void> {
-  try {
-    const items = await fetchAnalysesApi(userId);
-    await Promise.all(items.map((item) => deleteAnalysisApi(item.id)));
-  } catch (error) {
-    if (!(error instanceof BackendError && error.unavailable)) throw error;
-  }
-  history().clear(userId);
+/** Removes only the signed-in account's analyses. */
+export async function clearAnalyses(): Promise<void> {
+  await clearAnalysesApi();
 }
