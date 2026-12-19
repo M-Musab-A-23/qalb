@@ -5,6 +5,6 @@ export const mockBrokerStatus: BrokerStatus = {
   online: true,
   connectedClients: mockDevices.filter((device) => device.connected).length,
   totalClients: mockDevices.length,
-  qos: 1,
-  transport: "TLS",
+  qos: 0,
+  transport: "TCP",
 };

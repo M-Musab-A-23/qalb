@@ -5,8 +5,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { TopBar } from "@/components/shell/TopBar";
 import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { getBrokerStatus } from "@/lib/data";
-import { useDevices } from "@/lib/hooks/useBackendData";
+import { useBrokerStatus, useDevices } from "@/lib/hooks/useBackendData";
 import { BrokerPanel } from "./BrokerPanel";
 import { DeviceCard } from "./DeviceCard";
 
@@ -22,6 +21,7 @@ function DevicesContent({
   user: NonNullable<ReturnType<typeof useAuth>["user"]>;
 }) {
   const { devices, loading, error, isFallback, refresh } = useDevices(user);
+  const { broker } = useBrokerStatus();
   const isClinician = user.role === "clinician";
 
   return (
@@ -75,7 +75,7 @@ function DevicesContent({
           ))}
         </div>
       )}
-      {isClinician ? <BrokerPanel broker={getBrokerStatus()} /> : null}
+      {isClinician ? <BrokerPanel broker={broker} /> : null}
     </>
   );
 }
