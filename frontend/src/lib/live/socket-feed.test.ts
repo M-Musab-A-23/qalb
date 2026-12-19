@@ -155,4 +155,66 @@ describe("createSocketFeed", () => {
       message: null,
     });
   });
+
+  it("aligns samples and beats using edge t0 and streamId and drops mismatched stream beats", () => {
+    const mock = fakeSocket();
+    const samples: LiveSamples[] = [];
+    const beats: Array<{ t: number; cls: string; confidence: number }> = [];
+
+    const feed = createSocketFeed({
+      createSocket: () => mock.socket,
+      fetchLatest: async () => [],
+    });
+
+    feed.onSamples((s) => samples.push(s));
+    feed.onBeats((b) => beats.push(...b.beats));
+    feed.connect({ patientId: "P-0042", record: "233", speed: 1, offsetSeconds: 0 });
+
+    mock.trigger("samples", {
+      patientId: "P-0042",
+      seq: 1,
+      fs: 120,
+      t0: 1000,
+      streamId: "s-1",
+      values: new Array(30).fill(0.1),
+    });
+    expect(samples[0].t).toBe(1000);
+
+    // Duplicate/older batch on same streamId is skipped
+    mock.trigger("samples", {
+      patientId: "P-0042",
+      seq: 0,
+      fs: 120,
+      t0: 999.75,
+      streamId: "s-1",
+      values: new Array(30).fill(0.1),
+    });
+    expect(samples).toHaveLength(1);
+
+    // Beat from matching streamId aligns on the same clock
+    mock.trigger("beats", {
+      patientId: "P-0042",
+      streamId: "s-1",
+      beats: [{ t: 1000.1, cls: "N", confidence: 0.99 }],
+    });
+    // Beat from stale streamId is ignored
+    mock.trigger("beats", {
+      patientId: "P-0042",
+      streamId: "old-stream",
+      beats: [{ t: 5.0, cls: "V", confidence: 0.9 }],
+    });
+    expect(beats).toEqual([{ t: 1000.1, cls: "N", confidence: 0.99 }]);
+
+    // New streamId resets the feed clock
+    mock.trigger("samples", {
+      patientId: "P-0042",
+      seq: 0,
+      fs: 120,
+      t0: 0.5,
+      streamId: "s-2",
+      values: new Array(30).fill(0.2),
+    });
+    expect(samples).toHaveLength(2);
+    expect(samples[1].t).toBe(0.5);
+  });
 });
