@@ -121,6 +121,8 @@ export function createSocketGateway(
         batchId: batch.batchId ?? null,
         seq: batch.seq,
         ts: batch.ts,
+        t0: batch.t0S ?? null,
+        streamId: batch.streamId ?? null,
         fs: batch.fs,
         values: batch.samples,
       });
@@ -180,6 +182,7 @@ export function createSocketGateway(
           patientId: result.patientId,
           deviceId: result.deviceId,
           ts: result.ts,
+          streamId: result.streamId ?? null,
           beats: result.beats.map((b) => ({
             t: b.time_s,
             recordT: b.time_s,

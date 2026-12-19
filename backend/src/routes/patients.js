@@ -28,6 +28,8 @@ function mapBatchRow(row) {
     ts: Number(row.ts),
     fs: Number(row.fs),
     seq: Number(row.seq),
+    t0: row.stream_t0 ?? null,
+    streamId: row.stream_id ?? null,
     samples: Array.isArray(row.samples) ? row.samples : [],
   };
 }
@@ -126,9 +128,9 @@ export function createPatientsRouter(pool) {
 
       const result = await pool.query(
         `
-        SELECT id, patient_id, device_id, ts, fs, seq, samples
+        SELECT id, patient_id, device_id, ts, fs, seq, stream_t0, stream_id, samples
         FROM (
-          SELECT id, patient_id, device_id, ts, fs, seq, samples
+          SELECT id, patient_id, device_id, ts, fs, seq, stream_t0, stream_id, samples
           FROM ecg_batches
           WHERE patient_id = $1
           ORDER BY ts DESC, id DESC
@@ -180,7 +182,7 @@ export function createPatientsRouter(pool) {
 
       const result = await pool.query(
         `
-        SELECT id, patient_id, device_id, ts, fs, seq, samples
+        SELECT id, patient_id, device_id, ts, fs, seq, stream_t0, stream_id, samples
         FROM ecg_batches
         WHERE ${conditions.join(" AND ")}
         ORDER BY ts ASC, id ASC
