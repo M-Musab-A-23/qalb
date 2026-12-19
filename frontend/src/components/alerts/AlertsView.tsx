@@ -59,18 +59,26 @@ function AlertsContent({
         : alert.acknowledged,
   );
 
+  const isClinician = user.role === "clinician";
+
   return (
     <>
       <TopBar
         title="Alerts"
-        subtitle="Arrhythmia and rhythm alerts from every connected patient"
+        subtitle={
+          isClinician
+            ? "Arrhythmia and rhythm alerts from every connected patient"
+            : "Arrhythmia and rhythm alerts for your account"
+        }
         actions={
-          <>
-            <Button variant="secondary" onClick={exportCsv}>
-              Export CSV
-            </Button>
-            <Button onClick={() => void acknowledgeAll()}>Acknowledge all</Button>
-          </>
+          isClinician ? (
+            <>
+              <Button variant="secondary" onClick={exportCsv}>
+                Export CSV
+              </Button>
+              <Button onClick={() => void acknowledgeAll()}>Acknowledge all</Button>
+            </>
+          ) : undefined
         }
       />
       {error ? (
