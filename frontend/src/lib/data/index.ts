@@ -67,6 +67,7 @@ export {
   fetchPatients,
   getBackendUrl,
   mapAlertItem,
+  setDevicePairingApi,
   type EcgBatch,
 } from "./backend";
 export { mergeDeviceEvent, type DeviceEventPayload } from "./device-events";

@@ -275,3 +275,20 @@ export async function deleteAnalysisApi(
     throw error;
   }
 }
+
+/**
+ * Pairs a device to a patient (registering it if the server has never seen
+ * it), or unpairs it with patientId null. Clinicians only.
+ */
+export async function setDevicePairingApi(
+  deviceId: string,
+  patientId: string | null,
+  fetchImpl?: typeof fetch,
+): Promise<Device> {
+  const data = await requestJson<{ device: Device }>(
+    `/api/devices/${encodeURIComponent(deviceId)}/pairing`,
+    { method: "PUT", body: JSON.stringify({ patientId }) },
+    fetchImpl,
+  );
+  return data.device;
+}
