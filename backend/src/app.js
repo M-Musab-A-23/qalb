@@ -4,6 +4,7 @@ import { DISCLAIMER } from "./config.js";
 import { checkDbHealth } from "./db/pool.js";
 import { createAlertsRouter } from "./routes/alerts.js";
 import { createAnalysesRouter } from "./routes/analyses.js";
+import { createBrokerRouter } from "./routes/broker.js";
 import { createDevicesRouter } from "./routes/devices.js";
 import { createPatientsRouter } from "./routes/patients.js";
 import { ApiError, sendError } from "./routes/utils.js";
@@ -13,6 +14,7 @@ export function createApp({
   corsOrigin = "http://localhost:3000",
   now = Date.now,
   realtime = null,
+  brokerStatus = () => null,
 }) {
   const app = express();
 
@@ -46,6 +48,7 @@ export function createApp({
   app.use("/api/patients", createPatientsRouter(pool));
   app.use("/api/alerts", createAlertsRouter(pool, { realtime }));
   app.use("/api/devices", createDevicesRouter(pool, { now }));
+  app.use("/api/broker", createBrokerRouter(pool, { brokerStatus, now }));
   app.use("/api/analyses", createAnalysesRouter(pool));
 
   app.use((_req, res) => {

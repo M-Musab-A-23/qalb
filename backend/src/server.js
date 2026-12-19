@@ -9,11 +9,17 @@ const config = loadConfig();
 const pool = createPool(config.databaseUrl);
 const httpServer = http.createServer();
 const realtime = createSocketGateway(httpServer, { corsOrigin: config.corsOrigin });
-const app = createApp({ pool, corsOrigin: config.corsOrigin, realtime });
+let mqttSub = null;
+const app = createApp({
+  pool,
+  corsOrigin: config.corsOrigin,
+  realtime,
+  brokerStatus: () => mqttSub?.status() ?? null,
+});
 
 httpServer.on("request", app);
 
-const mqttSub = startMqttSubscriber({
+mqttSub = startMqttSubscriber({
   brokerUrl: config.mqttBrokerUrl,
   topic: config.mqttTopicEcgClean,
   mlResultsTopic: config.mqttTopicMlResults,

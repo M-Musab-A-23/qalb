@@ -26,7 +26,12 @@ export function startMqttSubscriber({
     connectTimeout: 10_000,
   });
 
+  let connected = false;
+  let lastMessageAt = null;
+  let messageCount = 0;
+
   client.on("connect", () => {
+    connected = true;
     logger.log(`[mqtt] Connected to ${brokerUrl}; subscribing to ${topic}`);
     client.subscribe(topic, { qos: 0 }, (err) => {
       if (err) {
@@ -47,11 +52,22 @@ export function startMqttSubscriber({
     logger.log(`[mqtt] Reconnecting to ${brokerUrl}...`);
   });
 
+  client.on("close", () => {
+    connected = false;
+  });
+
+  client.on("offline", () => {
+    connected = false;
+  });
+
   client.on("error", (err) => {
+    connected = false;
     logger.error(`[mqtt] Client error: ${err.message}`);
   });
 
   client.on("message", async (receivedTopic, payload) => {
+    lastMessageAt = new Date().toISOString();
+    messageCount += 1;
     try {
       if (receivedTopic.endsWith("/ml/results")) {
         const mlResult = parseMlResultsMessage(payload);
@@ -79,7 +95,7 @@ export function startMqttSubscriber({
         }
       } else {
         logger.log(
-          `[mqtt] Skipped duplicate batch patient=${result.patientId} device=${result.deviceId} seq=${result.seq}`,
+          `[mqtt] Skipped duplicate batch patient=${result.patientId} device=${result.deviceId} bootId=${result.bootId ?? ""} seq=${result.seq}`,
         );
       }
     } catch (error) {
@@ -93,7 +109,16 @@ export function startMqttSubscriber({
 
   return {
     client,
+    status() {
+      return {
+        connected,
+        brokerUrl,
+        lastMessageAt,
+        messageCount,
+      };
+    },
     async close() {
+      connected = false;
       await new Promise((resolve) => {
         client.end(false, {}, () => resolve());
       });
