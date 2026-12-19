@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { cn } from "@/lib/cn";
 import type { Device } from "@/lib/data";
@@ -17,7 +18,14 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function DeviceCard({ device }: { device: Device }) {
+export function DeviceCard({
+  device,
+  actions,
+}: {
+  device: Device;
+  /** Extra controls under the details, e.g. pairing for clinicians. */
+  actions?: ReactNode;
+}) {
   const replay = assignmentForDevice(device.id);
   return (
     <GlassCard lift className="flex flex-col gap-4">
@@ -39,7 +47,7 @@ export function DeviceCard({ device }: { device: Device }) {
         </span>
       </div>
       <dl className="flex flex-col gap-4">
-        <Row label="Patient" value={device.patientId} />
+        <Row label="Patient" value={device.patientId || "Not paired"} />
         <Row label="MQTT topic" value={device.mqttTopic} />
         <Row label="Sample rate" value={`${device.sampleRate} Hz`} />
         {replay ? (
@@ -50,6 +58,7 @@ export function DeviceCard({ device }: { device: Device }) {
           value={formatMessageAge(device.lastMessageSeconds)}
         />
       </dl>
+      {actions}
     </GlassCard>
   );
 }

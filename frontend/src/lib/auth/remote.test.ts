@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchPatients } from "@/lib/data/backend";
+import { fetchPatients, setDevicePairingApi } from "@/lib/data/backend";
 import { demoAccounts } from "./demo";
 import { AuthError } from "./errors";
 import { createRemoteAuth } from "./remote";
@@ -167,4 +167,15 @@ describe("authenticated data requests", () => {
     expect(new Headers(calls[0].init?.headers).get("Authorization")).toBe("Bearer abc");
   });
 
+  it("pair and unpair devices through the pairing endpoint", async () => {
+    const device = { id: "ESP32-07", patientId: "P-0042" };
+    const { impl, calls } = fakeFetch(() => json({ device }));
+    expect(await setDevicePairingApi("ESP32-07", "P-0042", impl)).toEqual(device);
+    expect(calls[0].url).toMatch(/\/api\/devices\/ESP32-07\/pairing$/);
+    expect(calls[0].init?.method).toBe("PUT");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ patientId: "P-0042" });
+
+    await setDevicePairingApi("ESP32-07", null, impl);
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({ patientId: null });
+  });
 });
