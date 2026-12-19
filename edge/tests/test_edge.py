@@ -95,6 +95,31 @@ class TestBuffering:
         assert np.all(window[-200:] == 2.0)
         assert np.all(window[:160] == 1.0)
 
+    def test_boot_id_change_resets_seq_without_warning(self, caplog) -> None:
+        buf = PatientBuffer(patient_id="P-0042", max_samples=360)
+        buf.append(np.ones(90), seq=10, boot_id="boot-a")
+        with caplog.at_level("WARNING", logger="qalb.edge"):
+            buf.append(np.ones(90), seq=0, boot_id="boot-b")
+        assert buf.boot_id == "boot-b"
+        assert buf.last_seq == 0
+        assert buf.total_received == 180
+        assert not any("non-monotonic" in rec.message for rec in caplog.records)
+
+    def test_consecutive_clean_batches_increment_t0_s(self) -> None:
+        published: list[tuple[str, dict]] = []
+        processor = EdgeProcessor(
+            publish_fn=lambda t, p: published.append((t, json.loads(p))),
+            min_filter_samples=270,
+        )
+        processor.process_message(_make_payload(seq=0))
+        processor.process_message(_make_payload(seq=1))
+        out2 = processor.process_message(_make_payload(seq=2))
+        out3 = processor.process_message(_make_payload(seq=3))
+        assert out2 is not None and out3 is not None
+        assert out2["stream_id"] == out3["stream_id"]
+        assert math.isclose(out2["t0_s"], 180 / 360.0, abs_tol=1e-4)
+        assert math.isclose(out3["t0_s"] - out2["t0_s"], 90 / 360.0, abs_tol=1e-4)
+
 
 class TestEdgeProcessing:
     def test_priming_then_clean_120hz_publish(self) -> None:
