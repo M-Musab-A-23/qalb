@@ -139,6 +139,7 @@ function createMockDbPool() {
   const analyses = [
     {
       id: "an-1",
+      owner_id: "demo-clinician",
       patient_id: "P-0042",
       file_name: "sample_ventricular_233.csv",
       result_json: { schemaVersion: "1.0", rhythm: { nBeats: 12 } },
@@ -234,7 +235,7 @@ function createMockDbPool() {
       }
 
       if (sql.includes("INSERT INTO analyses")) {
-        const [id, patientId, fileName, resultJson, signalJson] = params;
+        const [id, ownerId, patientId, fileName, resultJson, signalJson] = params;
         if (analyses.some((a) => a.id === id)) {
           const err = new Error('duplicate key value violates unique constraint "analyses_pkey"');
           err.code = "23505";
@@ -242,6 +243,7 @@ function createMockDbPool() {
         }
         const row = {
           id,
+          owner_id: ownerId,
           patient_id: patientId,
           file_name: fileName,
           result_json: JSON.parse(resultJson),
@@ -252,8 +254,18 @@ function createMockDbPool() {
         return { rows: [row], rowCount: 1 };
       }
 
+      if (sql.includes("DELETE FROM analyses WHERE owner_id = $1")) {
+        const before = analyses.length;
+        for (let i = analyses.length - 1; i >= 0; i -= 1) {
+          if (analyses[i].owner_id === params[0]) analyses.splice(i, 1);
+        }
+        return { rows: [], rowCount: before - analyses.length };
+      }
+
       if (sql.includes("DELETE FROM analyses")) {
-        const index = analyses.findIndex((a) => a.id === params[0]);
+        const index = analyses.findIndex(
+          (a) => a.id === params[0] && a.owner_id === params[1],
+        );
         if (index === -1) return { rows: [], rowCount: 0 };
         const [removed] = analyses.splice(index, 1);
         return { rows: [{ id: removed.id }], rowCount: 1 };
@@ -265,14 +277,9 @@ function createMockDbPool() {
       }
 
       if (sql.includes("FROM analyses")) {
-        let rows = [...analyses];
-        let idx = 0;
-        if (sql.includes("patient_id =")) {
-          const pid = params[idx++];
-          rows = rows.filter((a) => a.patient_id === pid);
-        }
-        const limit = params[idx];
-        rows = rows.slice(0, limit);
+        const [key, limit] = params;
+        const column = sql.includes("owner_id = $1") ? "owner_id" : "patient_id";
+        const rows = analyses.filter((a) => a[column] === key).slice(0, limit);
         return { rows, rowCount: rows.length };
       }
 
@@ -410,6 +417,7 @@ test("GET/POST/DELETE /api/analyses persist and validate analysis results", asyn
     const listBody = await listRes.json();
     assert.equal(listBody.analyses.length, 1);
     assert.equal(listBody.analyses[0].id, "an-1");
+    assert.equal(listBody.analyses[0].mine, true);
 
     const createRes = await fetch(`${baseUrl}/api/analyses`, {
       method: "POST",
