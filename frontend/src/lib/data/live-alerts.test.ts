@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { LiveAlert } from "@/lib/live/types";
-import { alertTitle, createLiveAlertStore, type LiveAlertInput } from "./live-alerts";
+import { alertTitle, createLiveAlertStore, filterLiveAlerts, type LiveAlertInput } from "./live-alerts";
 
 function alert(over: Partial<LiveAlert> = {}): LiveAlert {
   return {
@@ -158,5 +158,18 @@ describe("alertTitle", () => {
     expect(alertTitle("fast_rate")).toBe("Fast heart rate");
     expect(alertTitle("new_pattern_found")).toBe("New pattern found");
     expect(alertTitle("")).toBe("Rhythm alert");
+  });
+});
+
+describe("filterLiveAlerts", () => {
+  it("keeps mqtt-edge and session live alerts for the active patient and omits unsourced alerts", () => {
+    const items = [
+      { id: "1", severity: "critical" as const, title: "A", patientId: "P-0042", detail: "", note: "", deviceId: "ESP32-01", time: "10:00:00", acknowledged: false, source: "mqtt-edge" as const },
+      { id: "2", severity: "warning" as const, title: "B", patientId: "P-0042", detail: "", note: "", deviceId: "ESP32-01", time: "10:00:01", acknowledged: false },
+      { id: "3", severity: "warning" as const, title: "C", patientId: "P-0017", detail: "", note: "", deviceId: "ESP32-02", time: "10:00:02", acknowledged: false, source: "mqtt-edge" as const },
+      { id: "4", severity: "normal" as const, title: "D", patientId: "P-0042", detail: "", note: "", deviceId: "ESP32-01", time: "10:00:03", acknowledged: false, source: "live-replay" as const },
+    ];
+    expect(filterLiveAlerts(items, "P-0042").map((a) => a.id)).toEqual(["1", "4"]);
+    expect(filterLiveAlerts(items, null)).toEqual([]);
   });
 });
