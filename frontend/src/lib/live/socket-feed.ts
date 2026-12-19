@@ -91,6 +91,7 @@ export function createSocketFeed(options: SocketFeedOptions = {}): LiveFeed {
   let active = false;
   let currentPatientId: string | null = null;
   let currentRecord = "";
+  let currentStreamId: string | null = null;
   let streamTime = 0;
   let generation = 0;
   let socket: SocketLike | null = null;
@@ -115,10 +116,29 @@ export function createSocketFeed(options: SocketFeedOptions = {}): LiveFeed {
     currentPatientId = null;
   }
 
-  function emitSamplesBatch(seq: number, fs: number, values: number[]) {
+  function emitSamplesBatch(
+    seq: number,
+    fs: number,
+    values: number[],
+    t0?: number | null,
+    streamId?: string | null,
+  ) {
     if (values.length === 0 || fs <= 0) return;
-    const t = streamTime;
-    streamTime += values.length / fs;
+
+    const hasStreamId = typeof streamId === "string" && streamId.length > 0;
+    const hasT0 = typeof t0 === "number" && Number.isFinite(t0) && t0 >= 0;
+
+    if (hasStreamId && streamId !== currentStreamId) {
+      currentStreamId = streamId;
+      streamTime = hasT0 ? t0 : 0;
+    } else if (hasT0 && (!hasStreamId || streamId === currentStreamId)) {
+      if (t0 < streamTime - 1e-6) {
+        return;
+      }
+    }
+
+    const t = hasT0 ? t0 : streamTime;
+    streamTime = t + values.length / fs;
     hub.samples.emit({
       type: "samples",
       seq,
@@ -134,7 +154,7 @@ export function createSocketFeed(options: SocketFeedOptions = {}): LiveFeed {
       const batches = await fetchLatest(patientId, 20);
       if (!active || mine !== generation) return;
       for (const batch of batches) {
-        emitSamplesBatch(batch.seq, batch.fs, batch.samples);
+        emitSamplesBatch(batch.seq, batch.fs, batch.samples, batch.t0, batch.streamId);
       }
     } catch {
       // Backend may be offline or patient may not exist yet; Socket.IO handles status.
@@ -145,6 +165,7 @@ export function createSocketFeed(options: SocketFeedOptions = {}): LiveFeed {
     const patientId = target.patientId ?? DEFAULT_PATIENT_ID;
     currentPatientId = patientId;
     currentRecord = target.record;
+    currentStreamId = null;
     streamTime = 0;
 
     const sock = socket ?? createSocket(backendUrl);
@@ -197,8 +218,10 @@ export function createSocketFeed(options: SocketFeedOptions = {}): LiveFeed {
       if (!Array.isArray(msg.values)) return;
       const fs = typeof msg.fs === "number" && msg.fs > 0 ? msg.fs : 120;
       const seq = typeof msg.seq === "number" ? msg.seq : 0;
+      const t0 = typeof msg.t0 === "number" ? msg.t0 : null;
+      const streamId = typeof msg.streamId === "string" ? msg.streamId : null;
       const values = msg.values.filter((v): v is number => typeof v === "number");
-      emitSamplesBatch(seq, fs, values);
+      emitSamplesBatch(seq, fs, values, t0, streamId);
     };
 
     const onStatus = (payload: unknown) => {
@@ -232,6 +255,13 @@ export function createSocketFeed(options: SocketFeedOptions = {}): LiveFeed {
       }
       const msg = payload as Record<string, unknown>;
       if (typeof msg.patientId === "string" && msg.patientId !== patientId) return;
+      if (
+        typeof msg.streamId === "string" &&
+        currentStreamId !== null &&
+        msg.streamId !== currentStreamId
+      ) {
+        return;
+      }
       if (Array.isArray(msg.beats)) {
         hub.beats.emit({ type: "beats", beats: msg.beats as LiveBeats["beats"] });
       }
