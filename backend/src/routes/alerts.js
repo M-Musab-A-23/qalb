@@ -8,20 +8,26 @@ import {
 } from "./utils.js";
 
 const VALID_SEVERITIES = new Set(["normal", "warning", "critical"]);
-const FRONTEND_ALERT_SOURCES = new Set(["live-replay", "simulated"]);
 
 function mapAlertRow(row) {
+  const createdAt =
+    row.created_at instanceof Date
+      ? row.created_at.toISOString()
+      : new Date(row.created_at).toISOString();
   return {
     id: row.id,
+    alertType: row.alert_type,
     severity: row.severity,
+    confidence: row.confidence,
     title: row.title,
     patientId: row.patient_id,
     detail: row.detail ?? "",
     note: row.note ?? "",
     deviceId: row.device_id ?? "",
+    source: row.source,
+    createdAt,
     time: formatClockTime(row.created_at) ?? "00:00:00",
     acknowledged: Boolean(row.acknowledged),
-    ...(FRONTEND_ALERT_SOURCES.has(row.source) ? { source: row.source } : {}),
   };
 }
 
