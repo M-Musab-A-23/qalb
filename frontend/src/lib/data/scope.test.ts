@@ -41,4 +41,17 @@ describe("data scoping", () => {
     expect(scopeDevices(fresh, mockDevices)).toEqual([]);
     expect(scopeAlerts(fresh, mockAlerts)).toEqual([]);
   });
+
+  it("gives a newly paired patient their own patient record and device even with stale user.deviceId", () => {
+    const fresh = userFor("patient", { demo: false, patientId: "P-1234", deviceId: null });
+    const ownPatient = { ...mockPatients[0], id: "P-1234", deviceId: "ESP32-99" };
+    const ownDevice = { ...mockDevices[0], id: "ESP32-99", patientId: "P-1234" };
+    expect(scopePatients(fresh, [...mockPatients, ownPatient]).map((p) => p.id)).toEqual([
+      "P-1234",
+    ]);
+    expect(scopeDevices(fresh, [...mockDevices, ownDevice]).map((d) => d.id)).toEqual([
+      "ESP32-99",
+    ]);
+    expect(scopeAlerts(fresh, mockAlerts)).toEqual([]);
+  });
 });

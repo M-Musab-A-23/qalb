@@ -10,14 +10,41 @@ export type ConnectionLabel = {
   hint: string | null;
 };
 
+export type ConnectionLabelContext = {
+  deviceConnected?: boolean;
+  record?: string;
+};
+
 /** The wording of the connection badge. */
 export function describeConnection(
   connection: FeedConnection,
   paused: boolean,
+  context?: ConnectionLabelContext,
 ): ConnectionLabel {
   if (paused) return { label: "Paused", status: null, hint: null };
   switch (connection.state) {
     case "live":
+      if (connection.kind === "socket" && context?.deviceConnected === true) {
+        return {
+          label: "Live ESP32 · Streaming",
+          status: "normal",
+          hint: "Streaming real-time ECG from connected ESP32 device.",
+        };
+      }
+      if (connection.kind === "socket" && context?.deviceConnected === false) {
+        return {
+          label: "Live ESP32 · Device Offline (showing historical data)",
+          status: "warning",
+          hint: "ESP32 device is offline. Showing stored historical ECG data.",
+        };
+      }
+      if (connection.kind === "replay" && context?.record) {
+        return {
+          label: `MIT-BIH Replay · Record ${context.record}`,
+          status: "normal",
+          hint: `Replaying MIT-BIH record ${context.record} from the ML service.`,
+        };
+      }
       return {
         label: feedLabel(connection.kind),
         status: connection.kind === "mock" ? "warning" : "normal",
@@ -61,9 +88,12 @@ export function traceNote(
   kind: FeedConnection["kind"],
   record: string,
   agreement: { agreed: number; compared: number },
+  deviceConnected?: boolean,
 ): string {
   if (kind === "socket") {
-    return "Live 120 Hz cleaned ECG stream from the backend over Socket.IO.";
+    return deviceConnected === false
+      ? "ESP32 device is offline. Showing latest stored 120 Hz ECG batches from PostgreSQL."
+      : "Live 120 Hz cleaned ECG stream from the backend over Socket.IO.";
   }
   if (kind === "mock") {
     return "Simulated ECG made in the browser because the ML service is not running. It is not a recording and not a model result.";

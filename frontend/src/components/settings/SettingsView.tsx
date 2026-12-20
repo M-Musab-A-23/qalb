@@ -62,6 +62,16 @@ export function SettingsView() {
               {user.demo ? <DemoBadge /> : null}
             </span>
           </SettingRow>
+          {user.patientId ? (
+            <SettingRow
+              label="Patient ID"
+              description="Share this ID with your clinician to pair an ECG device"
+            >
+              <span className="font-mono text-[13px] leading-4 font-medium text-[var(--color-text-primary)]">
+                {user.patientId}
+              </span>
+            </SettingRow>
+          ) : null}
         </GlassCard>
       ) : null}
       <GlassCard className="flex max-w-[720px] flex-col gap-2">

@@ -37,6 +37,27 @@ describe("describeConnection", () => {
     expect(describeConnection({ ...base, state: "idle" }, false)).toMatchObject({ label: "Not connected", status: null });
     expect(describeConnection({ ...base, state: "connecting" }, false).label).toBe("Connecting");
   });
+
+  it("distinguishes streaming ESP32, offline ESP32 historical data, and MIT-BIH replay record", () => {
+    expect(
+      describeConnection({ ...base, kind: "socket" }, false, { deviceConnected: true }),
+    ).toMatchObject({
+      label: "Live ESP32 · Streaming",
+      status: "normal",
+    });
+    expect(
+      describeConnection({ ...base, kind: "socket" }, false, { deviceConnected: false }),
+    ).toMatchObject({
+      label: "Live ESP32 · Device Offline (showing historical data)",
+      status: "warning",
+    });
+    expect(
+      describeConnection(base, false, { record: "233" }),
+    ).toMatchObject({
+      label: "MIT-BIH Replay · Record 233",
+      status: "normal",
+    });
+  });
 });
 
 describe("traceNote", () => {
