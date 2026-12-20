@@ -8,6 +8,13 @@ import { ApiError, asyncHandler } from "./utils.js";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 256;
+const MAX_PATIENT_ID_ATTEMPTS = 20;
+
+function generatePatientId(attempt = 0) {
+  return attempt < 10
+    ? `P-${crypto.randomInt(1000, 10000)}`
+    : `P-${crypto.randomInt(100000, 1000000)}`;
+}
 
 // The user plus the device currently paired to their patient record.
 export const USER_SELECT = `
@@ -88,7 +95,8 @@ export function createAuthRouter(pool, { jwtSecret, requireAuth }) {
   }
 
   // POST /api/auth/register: self-registration always creates a patient
-  // account with no linked patient record; a role is never taken from the body.
+  // account linked to a newly created patient record; a role is never taken
+  // from the body.
   router.post(
     "/register",
     asyncHandler(async (req, res) => {
@@ -102,13 +110,37 @@ export function createAuthRouter(pool, { jwtSecret, requireAuth }) {
 
       const id = `user-${crypto.randomUUID()}`;
       const passwordHash = await hashPassword(input.password);
+      const client = await pool.connect();
       try {
-        await pool.query(
-          `INSERT INTO users (id, email, name, role, password_hash)
-           VALUES ($1, $2, $3, 'patient', $4)`,
-          [id, input.email, input.name, passwordHash],
+        await client.query("BEGIN");
+
+        let patientId = null;
+        for (let attempt = 0; attempt < MAX_PATIENT_ID_ATTEMPTS; attempt += 1) {
+          const inserted = await client.query(
+            `INSERT INTO patients (id, display_name)
+             VALUES ($1, $2)
+             ON CONFLICT (id) DO NOTHING
+             RETURNING id`,
+            [generatePatientId(attempt), input.name],
+          );
+          if (inserted.rowCount > 0) {
+            patientId = inserted.rows[0].id;
+            break;
+          }
+        }
+        if (!patientId) {
+          throw new ApiError(500, "Could not allocate a unique patient ID.");
+        }
+
+        await client.query(
+          `INSERT INTO users (id, email, name, role, password_hash, patient_id)
+           VALUES ($1, $2, $3, 'patient', $4, $5)`,
+          [id, input.email, input.name, passwordHash, patientId],
         );
+
+        await client.query("COMMIT");
       } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
         if (error?.code === "23505") {
           return res.status(409).json({
             error: "An account with this email already exists.",
@@ -117,6 +149,8 @@ export function createAuthRouter(pool, { jwtSecret, requireAuth }) {
           });
         }
         throw error;
+      } finally {
+        client.release();
       }
 
       const result = await pool.query(`${USER_SELECT} WHERE u.id = $1`, [id]);

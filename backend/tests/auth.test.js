@@ -68,6 +68,7 @@ test("register, login and /me use the database; self-registration is always a pa
     const badBody = await bad.json();
     assert.ok(badBody.fields.name && badBody.fields.email && badBody.fields.password);
 
+    const patientsBefore = mem.db.patients.length;
     const reg = await call(base, "/api/auth/register", {
       method: "POST",
       body: { name: "Sara", email: "Sara@Example.com", password: "long-enough", role: "clinician" },
@@ -76,7 +77,13 @@ test("register, login and /me use the database; self-registration is always a pa
     const regBody = await reg.json();
     assert.equal(regBody.user.role, "patient", "role from the body is ignored");
     assert.equal(regBody.user.email, "sara@example.com");
-    assert.equal(regBody.user.patientId, null);
+    assert.match(regBody.user.patientId, /^P-\d{4,}$/);
+    assert.equal(mem.db.patients.length, patientsBefore + 1);
+    assert.ok(
+      mem.db.patients.some((p) => p.id === regBody.user.patientId && p.display_name === "Sara"),
+    );
+    assert.equal(mem.db.users[0].patient_id, regBody.user.patientId);
+    assert.equal(verifyAccessToken(regBody.token, SECRET).patientId, regBody.user.patientId);
     assert.ok(!("password_hash" in regBody.user));
     assert.match(mem.db.users[0].password_hash, /^scrypt\$/);
 
@@ -85,6 +92,16 @@ test("register, login and /me use the database; self-registration is always a pa
       body: { name: "Sara", email: "sara@example.com", password: "long-enough" },
     });
     assert.equal(dup.status, 409);
+    assert.equal(mem.db.patients.length, patientsBefore + 1, "duplicate email rolls back patient row");
+
+    const reg2 = await call(base, "/api/auth/register", {
+      method: "POST",
+      body: { name: "Omar", email: "omar@example.com", password: "long-enough" },
+    });
+    assert.equal(reg2.status, 201);
+    const reg2Body = await reg2.json();
+    assert.match(reg2Body.user.patientId, /^P-\d{4,}$/);
+    assert.notEqual(reg2Body.user.patientId, regBody.user.patientId);
 
     const wrong = await call(base, "/api/auth/login", {
       method: "POST",
@@ -103,12 +120,37 @@ test("register, login and /me use the database; self-registration is always a pa
       body: { email: " SARA@example.com ", password: "long-enough" },
     });
     assert.equal(login.status, 200);
-    const { token } = await login.json();
+    const loginBody = await login.json();
+    const { token } = loginBody;
+    assert.equal(loginBody.user.patientId, regBody.user.patientId);
 
     const me = await call(base, "/api/auth/me", { token });
     assert.equal(me.status, 200);
-    assert.equal((await me.json()).user.email, "sara@example.com");
+    assert.equal((await me.json()).user.patientId, regBody.user.patientId);
     assert.equal((await call(base, "/api/auth/me")).status, 401);
+
+    const ownPatients = await (await call(base, "/api/patients", { token })).json();
+    assert.deepEqual(ownPatients.patients.map((p) => p.id), [regBody.user.patientId]);
+    assert.equal((await call(base, "/api/patients/P-0042", { token })).status, 404);
+
+    const clinicianPatients = await (
+      await call(base, "/api/patients", { token: tokens.clinician })
+    ).json();
+    assert.ok(clinicianPatients.patients.some((p) => p.id === "P-0042"));
+    assert.ok(clinicianPatients.patients.some((p) => p.id === regBody.user.patientId));
+
+    const pair = await call(base, "/api/devices/ESP32-99/pairing", {
+      token: tokens.clinician,
+      method: "PUT",
+      body: { patientId: regBody.user.patientId },
+    });
+    assert.equal(pair.status, 200);
+    assert.equal((await pair.json()).device.patientId, regBody.user.patientId);
+
+    const patientDevices = await (await call(base, "/api/devices", { token })).json();
+    assert.deepEqual(patientDevices.devices.map((d) => d.id), ["ESP32-99"]);
+    const mePaired = await (await call(base, "/api/auth/me", { token })).json();
+    assert.equal(mePaired.user.deviceId, "ESP32-99");
   });
 });
 

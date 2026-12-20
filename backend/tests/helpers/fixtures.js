@@ -82,10 +82,51 @@ export function createMemoryPool() {
     device_id: db.devices.find((d) => d.patient_id === p.id)?.id ?? null,
   });
 
+  let snapshot = null;
+
   async function query(sql, params = []) {
-    const s = sql.replace(/\s+/g, " ");
+    const s = sql.replace(/\s+/g, " ").trim();
+    if (s === "BEGIN") {
+      snapshot = {
+        users: db.users.map((u) => ({ ...u })),
+        patients: db.patients.map((p) => ({ ...p })),
+      };
+      return { rows: [], rowCount: 0 };
+    }
+    if (s === "COMMIT") {
+      snapshot = null;
+      return { rows: [], rowCount: 0 };
+    }
+    if (s === "ROLLBACK") {
+      if (snapshot) {
+        db.users = snapshot.users;
+        db.patients = snapshot.patients;
+        snapshot = null;
+      }
+      return { rows: [], rowCount: 0 };
+    }
+    if (s.includes("INSERT INTO patients")) {
+      if (db.patients.some((p) => p.id === params[0])) {
+        return { rows: [], rowCount: 0 };
+      }
+      const row = {
+        id: params[0],
+        display_name: params[1] ?? params[0],
+        assigned_record: null,
+        status: "normal",
+      };
+      db.patients.push(row);
+      return { rows: [{ id: row.id }], rowCount: 1 };
+    }
     if (s.includes("INSERT INTO users")) {
-      if (db.users.some((u) => u.email === params[1])) {
+      const patientId = params[4] ?? null;
+      if (
+        db.users.some(
+          (u) =>
+            u.email === params[1] ||
+            (patientId !== null && u.patient_id === patientId),
+        )
+      ) {
         throw Object.assign(new Error("dup"), { code: "23505" });
       }
       db.users.push({
@@ -94,7 +135,7 @@ export function createMemoryPool() {
         name: params[2],
         role: "patient",
         password_hash: params[3],
-        patient_id: null,
+        patient_id: patientId,
         demo: false,
         created_at: new Date(),
       });
@@ -181,7 +222,13 @@ export function createMemoryPool() {
     throw new Error(`Unexpected SQL: ${s}`);
   }
 
-  return { db, query };
+  return {
+    db,
+    query,
+    async connect() {
+      return { query, release() {} };
+    },
+  };
 }
 
 
