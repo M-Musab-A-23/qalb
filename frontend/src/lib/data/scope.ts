@@ -2,8 +2,7 @@ import type { User } from "@/lib/auth";
 import type { AlertItem, Device, Patient } from "@/lib/mock";
 
 // What each role may see of the monitoring data. A clinician sees everything;
-// a patient sees only the records tied to their own account, which for a
-// newly registered account is nothing at all.
+// a patient sees only the records tied to their own patientId.
 
 export function scopePatients(user: User, patients: Patient[]): Patient[] {
   if (user.role === "clinician") return patients;
@@ -12,7 +11,9 @@ export function scopePatients(user: User, patients: Patient[]): Patient[] {
 
 export function scopeDevices(user: User, devices: Device[]): Device[] {
   if (user.role === "clinician") return devices;
-  return devices.filter((device) => device.id === user.deviceId);
+  return devices.filter(
+    (device) => user.patientId !== null && device.patientId === user.patientId,
+  );
 }
 
 export function scopeAlerts(user: User, alerts: AlertItem[]): AlertItem[] {

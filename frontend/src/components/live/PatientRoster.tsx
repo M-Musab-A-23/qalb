@@ -3,7 +3,6 @@
 import { GlassCard } from "@/components/ui/GlassCard";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { cn } from "@/lib/cn";
-import { recordLabel } from "@/lib/live/config";
 import { deriveStatus, type MonitorState } from "@/lib/live/state";
 import type { FeedConnection } from "@/lib/live/types";
 
@@ -12,6 +11,7 @@ export type RosterRow = {
   deviceId: string;
   record: string;
   online: boolean;
+  lastHeartRate?: number | null;
   state: MonitorState;
   connection: FeedConnection | null;
 };
@@ -54,15 +54,15 @@ export function PatientRoster({
         {rows.map((row) => {
           const { status, label } = rowStatus(row);
           const active = row.patientId === activeId;
+          const heartRate = row.state.heartRate ?? row.lastHeartRate ?? null;
           return (
             <li key={row.patientId}>
               <button
                 type="button"
-                disabled={!row.online}
                 aria-current={active ? "true" : undefined}
                 onClick={() => onOpen(row.patientId)}
                 className={cn(
-                  "flex w-full flex-wrap items-center gap-x-4 gap-y-2 rounded-[var(--radius-md)] border-b border-[var(--color-border-subtle)] px-3 py-3 text-left transition-colors outline-none focus-visible:outline-2 focus-visible:outline-[var(--color-focus-ring)] enabled:hover:bg-[var(--color-bg-raised)] disabled:cursor-not-allowed disabled:opacity-60",
+                  "flex w-full flex-wrap items-center gap-x-4 gap-y-2 rounded-[var(--radius-md)] border-b border-[var(--color-border-subtle)] px-3 py-3 text-left transition-colors outline-none hover:bg-[var(--color-bg-raised)] focus-visible:outline-2 focus-visible:outline-[var(--color-focus-ring)]",
                   active && "glass-strong",
                 )}
               >
@@ -71,13 +71,11 @@ export function PatientRoster({
                     {row.patientId}
                   </span>
                   <span className="truncate text-xs leading-4 tracking-[0.2px] text-[var(--color-text-secondary)]">
-                    {row.deviceId} · {recordLabel(row.record)}
+                    {row.deviceId || "No device paired"}
                   </span>
                 </span>
                 <span className="font-mono text-sm leading-5 font-semibold text-[var(--color-text-primary)] tabular-nums">
-                  {row.online && row.state.heartRate !== null
-                    ? `${Math.round(row.state.heartRate)} BPM`
-                    : "-- BPM"}
+                  {heartRate !== null ? `${Math.round(heartRate)} BPM` : "-- BPM"}
                 </span>
                 {status ? (
                   <StatusBadge status={status} label={label} />

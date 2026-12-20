@@ -146,8 +146,19 @@ function DevicesContent({
             No device paired
           </h2>
           <p className="text-sm leading-5 text-[var(--color-text-secondary)]">
-            You have no ECG device on this account yet. Ask your clinician to pair one. You can
-            still{" "}
+            You have no ECG device on this account yet.{" "}
+            {user.patientId ? (
+              <>
+                Ask your clinician to pair one to Patient ID{" "}
+                <span className="font-mono font-medium text-[var(--color-text-primary)]">
+                  {user.patientId}
+                </span>
+                .
+              </>
+            ) : (
+              "Ask your clinician to pair one."
+            )}{" "}
+            You can still{" "}
             <Link
               href="/analyze"
               className="font-medium text-[var(--color-brand-text)] underline underline-offset-2"

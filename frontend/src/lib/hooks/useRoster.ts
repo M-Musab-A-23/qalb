@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useReducer, useRef } from "react";
-import { createLiveFeed } from "@/lib/live";
+import { createLiveFeed, type LiveFeedMode } from "@/lib/live";
 import {
   initialMonitorState,
   reduceMonitor,
@@ -48,6 +48,7 @@ export function useRoster(
   sources: RosterSource[],
   skipId: string | null,
   onAlert?: (source: RosterSource, alert: LiveAlert, kind: FeedKind) => void,
+  mode?: LiveFeedMode,
 ): RosterMap {
   const [map, dispatch] = useReducer(reducer, {} as RosterMap);
   const alertHandler = useRef(onAlert);
@@ -68,7 +69,7 @@ export function useRoster(
     const stops = ids.map((id) => {
       const source = latest.current.find((s) => s.patientId === id);
       if (!source) return () => {};
-      const feed = createLiveFeed();
+      const feed = createLiveFeed({ mode });
       const off = [
         feed.onConnection((connection) => dispatch({ type: "connection", id, connection })),
         feed.onBeats((event) => dispatch({ type: "event", id, event })),
@@ -91,7 +92,7 @@ export function useRoster(
       };
     });
     return () => stops.forEach((stop) => stop());
-  }, [wanted]);
+  }, [wanted, mode]);
 
   return map;
 }

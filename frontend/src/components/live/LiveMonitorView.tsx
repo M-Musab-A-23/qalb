@@ -16,26 +16,58 @@ import {
   recordLiveAlert,
   type AlertSource,
   type Device,
+  type Patient,
 } from "@/lib/data";
 import { useBackendAlerts, useDevices, usePatients } from "@/lib/hooks/useBackendData";
 import { useLiveMonitor } from "@/lib/hooks/useLiveMonitor";
 import { useRoster, type RosterSource } from "@/lib/hooks/useRoster";
+import { configuredFeedMode } from "@/lib/live";
 import {
   assignmentForPatient,
   DEFAULT_SPEED,
   replayAssignments,
 } from "@/lib/live/config";
-import { describeConnection, sourceSubtitle, traceNote } from "@/lib/live/labels";
+import { describeConnection, traceNote } from "@/lib/live/labels";
 import type { FeedKind, LiveAlert, LiveSpeed } from "@/lib/live/types";
 import { ConnectionBadge } from "./ConnectionBadge";
 import { LiveHeartRate } from "./LiveHeartRate";
 import { PatientRoster, type RosterRow } from "./PatientRoster";
-import { ReplayControls } from "./ReplayControls";
+import { ReplayControls, type MonitorMode } from "./ReplayControls";
 import { RhythmChip } from "./RhythmChip";
 import { SignalQuality } from "./SignalQuality";
 import { TraceCard } from "./TraceCard";
 
 const NO_ALERTS = "No alerts raised by the live feed yet.";
+
+function pickDefaultPatientId(patients: Patient[], devices: Device[]): string | null {
+  if (patients.length === 0) return null;
+  const patientIds = new Set(patients.map((p) => p.id));
+
+  const connected = devices.find(
+    (d) => d.connected && d.patientId && patientIds.has(d.patientId),
+  );
+  if (connected) return connected.patientId;
+
+  let mostRecent: Device | null = null;
+  for (const device of devices) {
+    if (!device.patientId || !patientIds.has(device.patientId)) continue;
+    if (device.lastMessageSeconds === null) continue;
+    if (
+      mostRecent === null ||
+      device.lastMessageSeconds < (mostRecent.lastMessageSeconds ?? Infinity)
+    ) {
+      mostRecent = device;
+    }
+  }
+  if (mostRecent) return mostRecent.patientId;
+
+  const withData = patients.find(
+    (p) => p.heartRate > 0 || p.lastAlertTime !== null,
+  );
+  if (withData) return withData.id;
+
+  return patients[0]?.id ?? null;
+}
 
 export function LiveMonitorView() {
   const { user } = useAuth();
@@ -51,21 +83,29 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
   const { alerts, acknowledge } = useBackendAlerts(user);
   const hasStream = isClinician || devices.length > 0;
 
+  const [mode, setMode] = useState<MonitorMode>(() =>
+    configuredFeedMode() === "replay" ? "replay" : "socket",
+  );
   const [openId, setOpenId] = useState<string | null>(null);
   const [override, setOverride] = useState<{ patientId: string; record: string } | null>(null);
   const [speed, setSpeed] = useState<LiveSpeed>(DEFAULT_SPEED);
   const [paused, setPaused] = useState(false);
   const [dismissed, setDismissed] = useState<string[]>([]);
 
+  const activeMode: MonitorMode = isClinician ? mode : "socket";
+
   // A patient only ever sees their own stream; a clinician opens any patient.
   const activeId = isClinician
-    ? (openId ?? patients[0]?.id ?? null)
+    ? (openId ?? pickDefaultPatientId(patients, devices))
     : (user.patientId ?? patients[0]?.id ?? null);
+  const activePatient = patients.find((p) => p.id === activeId) ?? null;
   const assignment = assignmentForPatient(activeId) ?? replayAssignments[0];
   const picked = override?.patientId === activeId ? override.record : null;
   const record = picked ?? assignment.record;
   const offsetSeconds = picked ? 0 : assignment.offsetSeconds;
-  const deviceId = devices.find((d) => d.patientId === activeId)?.id ?? assignment.deviceId;
+  const activeDevice = devices.find((d) => d.patientId === activeId) ?? null;
+  const activeDeviceConnected = activeDevice?.connected ?? false;
+  const deviceId = activeDevice?.id ?? assignment.deviceId;
 
   const sourceOf = (kind: FeedKind): AlertSource => {
     if (kind === "socket") return "live-socket";
@@ -88,6 +128,7 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
   );
 
   const monitor = useLiveMonitor({
+    mode: activeMode,
     patientId: activeId ?? undefined,
     record,
     speed,
@@ -114,65 +155,96 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
     [isClinician, patients, devices],
   );
 
-  const roster = useRoster(rosterSources, activeId, (source, alert, kind) => {
-    if (kind === "socket") return;
-    recordLiveAlert({
-      patientId: source.patientId,
-      deviceId: source.deviceId,
-      record: source.record,
-      alert,
-      source: sourceOf(kind),
-    });
-  });
+  const roster = useRoster(
+    rosterSources,
+    activeId,
+    (source, alert, kind) => {
+      if (kind === "socket") return;
+      recordLiveAlert({
+        patientId: source.patientId,
+        deviceId: source.deviceId,
+        record: source.record,
+        alert,
+        source: sourceOf(kind),
+      });
+    },
+    "socket",
+  );
 
   if (!hasStream) {
     return (
       <>
         <TopBar title="Live monitoring" subtitle={`Welcome, ${user.name}`} />
-        <NoDeviceCard />
+        <NoDeviceCard patientId={user.patientId} />
         <RecentAnalysesCard userId={user.id} className="max-w-[720px]" />
       </>
     );
   }
 
   const { state, connection, trace } = monitor;
-  const connected = connection.state === "live" && !paused;
-  const { hint } = describeConnection(connection, paused);
+  const { hint } = describeConnection(
+    connection,
+    paused,
+    activeMode === "socket" ? { deviceConnected: activeDeviceConnected } : { record },
+  );
 
   const banner = alerts.find(
     (alert) =>
       alert.severity === "critical" && !alert.acknowledged && !dismissed.includes(alert.id),
   );
-  const liveForPatient = filterLiveAlerts(alerts, activeId);
+  const liveForPatient = filterLiveAlerts(alerts, activeId).filter((alert) =>
+    activeMode === "replay"
+      ? alert.source === "live-replay" || alert.source === "simulated"
+      : alert.source === "mqtt-edge" || alert.source === "live-socket",
+  );
 
   const rows: RosterRow[] = rosterSources.map((source) => {
     const active = source.patientId === activeId;
     const entry = roster[source.patientId];
+    const patient = patients.find((p) => p.id === source.patientId);
     return {
       patientId: source.patientId,
       deviceId: source.deviceId,
       record: active ? record : source.record,
       online: source.online,
+      lastHeartRate: patient && patient.heartRate > 0 ? patient.heartRate : null,
       state: active ? state : (entry?.state ?? { ...state, heartRate: null, alerts: [] }),
       connection: active ? connection : (entry?.connection ?? null),
     };
   });
+
+  const displayedHeartRate =
+    activeMode === "replay"
+      ? state.heartRate
+      : (state.heartRate ??
+        (activePatient && activePatient.heartRate > 0 ? activePatient.heartRate : null));
+
+  const subtitle =
+    activeMode === "replay"
+      ? `MIT-BIH Replay · Record ${record}`
+      : isClinician
+        ? `Patient ${activeId} · ${activeDeviceConnected ? "Live ESP32 · Streaming" : "Live ESP32 · Device Offline (showing historical data)"}`
+        : `Your device ${deviceId} · ${activeDeviceConnected ? "Live ESP32 · Streaming" : "Live ESP32 · Device Offline (showing historical data)"}`;
 
   return (
     <>
       <TopBar
         search={isClinician}
         title="Live monitoring"
-        subtitle={
-          isClinician
-            ? `Patient ${activeId} · ${sourceSubtitle(connection.kind, record)}`
-            : `Your device ${deviceId} · ${sourceSubtitle(connection.kind, record)}`
-        }
+        subtitle={subtitle}
         actions={
-          <>
-            <DeviceChip name={deviceId} connected={connected} />
-            <ConnectionBadge connection={connection} paused={paused} />
-          </>
+          activeMode === "socket" ? (
+            <>
+              <DeviceChip name={deviceId} connected={activeDeviceConnected} />
+              <ConnectionBadge
+                connection={connection}
+                paused={paused}
+                deviceConnected={activeDeviceConnected}
+              />
+            </>
+          ) : (
+            <ConnectionBadge connection={connection} paused={paused} record={record} />
+          )
         }
       />
       {banner ? (
@@ -187,6 +259,12 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
         />
       ) : null}
       <ReplayControls
+        mode={activeMode}
+        onMode={(next) => {
+          setMode(next);
+          setPaused(false);
+        }}
+        modePicker={isClinician}
         paused={paused}
         onTogglePause={() => setPaused((p) => !p)}
         speed={speed}
@@ -195,7 +273,10 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
         onRecord={(next) => activeId && setOverride({ patientId: activeId, record: next })}
         recordPicker={isClinician}
       />
-      {hint && (connection.state !== "live" || connection.kind === "mock") ? (
+      {hint &&
+      (connection.state !== "live" ||
+        connection.kind === "mock" ||
+        (activeMode === "socket" && !activeDeviceConnected)) ? (
         <p role="status" className="text-sm leading-5 text-[var(--color-text-secondary)]">
           {hint}
         </p>
@@ -203,14 +284,26 @@ function Monitor({ user }: { user: NonNullable<ReturnType<typeof useAuth>["user"
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
         <TraceCard
           trace={trace}
-          speed={speed}
+          speed={activeMode === "replay" ? speed : 1}
           title="ECG · Lead II"
-          badge={<ConnectionBadge connection={connection} paused={paused} />}
+          badge={
+            <ConnectionBadge
+              connection={connection}
+              paused={paused}
+              deviceConnected={activeMode === "socket" ? activeDeviceConnected : undefined}
+              record={activeMode === "replay" ? record : undefined}
+            />
+          }
           counts={state.counts}
-          note={traceNote(connection.kind, record, state)}
+          note={traceNote(
+            connection.kind,
+            record,
+            state,
+            activeMode === "socket" ? activeDeviceConnected : undefined,
+          )}
         />
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-3 xl:grid-cols-1">
-          <LiveHeartRate heartRate={state.heartRate} />
+          <LiveHeartRate heartRate={displayedHeartRate} />
           <RhythmChip rhythm={state.rhythm} />
           <SignalQuality quality={state.quality} />
         </div>

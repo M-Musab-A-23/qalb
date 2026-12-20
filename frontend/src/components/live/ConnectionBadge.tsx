@@ -3,17 +3,24 @@ import { cn } from "@/lib/cn";
 import { describeConnection } from "@/lib/live/labels";
 import type { FeedConnection } from "@/lib/live/types";
 
-/** Where the data comes from and whether it is flowing: Live replay, Simulated feed, Reconnecting. */
+/** Where the data comes from and whether it is flowing: Live ESP32, MIT-BIH Replay, Reconnecting. */
 export function ConnectionBadge({
   connection,
   paused = false,
+  deviceConnected,
+  record,
   className,
 }: {
   connection: FeedConnection;
   paused?: boolean;
+  deviceConnected?: boolean;
+  record?: string;
   className?: string;
 }) {
-  const { label, status, hint } = describeConnection(connection, paused);
+  const { label, status, hint } = describeConnection(connection, paused, {
+    deviceConnected,
+    record,
+  });
   return (
     <span
       role="status"
