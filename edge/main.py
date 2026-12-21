@@ -6,6 +6,7 @@ import os
 import signal
 import sys
 import time
+from collections.abc import Mapping
 
 import paho.mqtt.client as mqtt
 from dotenv import load_dotenv
@@ -32,13 +33,21 @@ def create_mqtt_client(
     port: int = DEFAULT_PORT,
     subscribe_topic: str = DEFAULT_TOPIC,
     ml_api_url: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
 ) -> tuple[mqtt.Client, EdgeProcessor]:
-    """Create and wire a paho-mqtt v2 client with an EdgeProcessor."""
+    """Create and wire a paho-mqtt v2 client with an EdgeProcessor.
+
+    Credentials are set only when ``username`` is given; otherwise the client
+    connects anonymously.
+    """
     client = mqtt.Client(
         callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
         client_id=f"qalb-edge-{os.getpid()}",
     )
     client.reconnect_delay_set(min_delay=1, max_delay=30)
+    if username:
+        client.username_pw_set(username, password or None)
 
     def publish_clean(topic: str, payload: str) -> None:
         info = client.publish(topic, payload, qos=0)
@@ -84,12 +93,22 @@ def create_mqtt_client(
     return client, processor
 
 
+def read_mqtt_credentials(env: Mapping[str, str] = os.environ) -> tuple[str | None, str | None]:
+    """Optional MQTT_USERNAME / MQTT_PASSWORD; unset or blank means anonymous."""
+    username = (env.get("MQTT_USERNAME") or "").strip() or None
+    password = env.get("MQTT_PASSWORD") or None
+    if username is None:
+        return None, None
+    return username, password
+
+
 def main() -> None:
     broker = os.getenv("MQTT_BROKER", DEFAULT_BROKER)
     port = int(os.getenv("MQTT_PORT", str(DEFAULT_PORT)))
     topic = os.getenv("MQTT_TOPIC", DEFAULT_TOPIC)
     ml_enabled = os.getenv("ML_ENABLED", "true").strip().lower() not in {"0", "false", "no"}
     ml_api_url = os.getenv("ML_API_URL", DEFAULT_ML_API_URL).strip() if ml_enabled else None
+    username, password = read_mqtt_credentials()
 
     if ml_api_url:
         logger.info("[EDGE] Live ML forwarding enabled -> %s/analyze-samples", ml_api_url.rstrip("/"))
@@ -101,6 +120,8 @@ def main() -> None:
         port=port,
         subscribe_topic=topic,
         ml_api_url=ml_api_url or None,
+        username=username,
+        password=password,
     )
 
     def _shutdown(signum, _frame) -> None:
@@ -113,7 +134,12 @@ def main() -> None:
 
     while True:
         try:
-            logger.info("[MQTT] Connecting to %s:%d ...", broker, port)
+            logger.info(
+                "[MQTT] Connecting to %s:%d %s...",
+                broker,
+                port,
+                f"as {username} " if username else "anonymously ",
+            )
             client.connect(broker, port, keepalive=60)
             client.loop_forever()
             break
