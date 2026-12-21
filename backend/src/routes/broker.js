@@ -1,4 +1,5 @@
 import express from "express";
+import { requireClinician } from "../auth/middleware.js";
 import { DISCLAIMER } from "../config.js";
 import { asyncHandler } from "./utils.js";
 
@@ -21,9 +22,10 @@ export function createBrokerRouter(
 ) {
   const router = express.Router();
 
-  // GET /api/broker
+  // GET /api/broker (clinicians only: exposes the broker URL and fleet counts)
   router.get(
     "/",
+    requireClinician,
     asyncHandler(async (_req, res) => {
       const status = typeof brokerStatus === "function" ? brokerStatus() : null;
       const result = await pool.query(`
