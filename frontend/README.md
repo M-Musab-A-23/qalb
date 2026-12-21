@@ -23,7 +23,7 @@ Both modes run in the same build. The sign-in and register pages have a
 | Role | Sees | Pages |
 |------|------|-------|
 | Clinician | All patients, all alerts, all devices, and a read-only section of demo-patient analyses in History | Overview, Live monitor, Analyze ECG, History, Patients, Alerts, Devices, Settings |
-| Patient | Only their own device and their own analyses | Overview, Live monitor, Analyze ECG, History, Devices, Settings |
+| Patient | Only their own device, their own alerts and their own analyses | Overview, Live monitor, Analyze ECG, History, Alerts, Devices, Settings |
 
 Self-registered accounts are always patients and start with no device and no
 history; every page shows an empty state until there is data.
