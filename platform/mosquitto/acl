@@ -1,0 +1,23 @@
+# Topic access per broker user. Anything not listed here is denied.
+# Topics come from the code:
+#   firmware/src/main.cpp   publishes  qalb/patient/<patient_id>/ecg
+#   edge/main.py            subscribes qalb/patient/+/ecg
+#   edge/processor.py       publishes  qalb/patient/<patient_id>/ecg/clean
+#                                      qalb/patient/<patient_id>/ml/results
+#   backend/src/config.js   subscribes qalb/patient/+/ecg/clean
+#                                      qalb/patient/+/ml/results
+
+# Wearable / simulated ESP32: publish raw ECG only.
+user qalb_device
+topic write qalb/patient/+/ecg
+
+# Edge processor: read raw ECG, publish cleaned ECG and ML results.
+user qalb_edge
+topic read qalb/patient/+/ecg
+topic write qalb/patient/+/ecg/clean
+topic write qalb/patient/+/ml/results
+
+# Backend: read cleaned ECG and ML results.
+user qalb_backend
+topic read qalb/patient/+/ecg/clean
+topic read qalb/patient/+/ml/results
