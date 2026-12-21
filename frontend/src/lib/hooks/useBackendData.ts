@@ -252,11 +252,19 @@ export function useDevices(user: User) {
   return { devices, loading, error, isFallback, refresh };
 }
 
-export function useBrokerStatus(pollIntervalMs = 5000) {
+/**
+ * Poll GET /api/broker. The route is clinician-only, so callers pass
+ * `enabled: false` for other roles and no request is sent.
+ */
+export function useBrokerStatus({
+  enabled = true,
+  pollIntervalMs = 5000,
+}: { enabled?: boolean; pollIntervalMs?: number } = {}) {
   const [broker, setBroker] = useState<BrokerStatus>(() => getBrokerStatus());
   const [isFallback, setIsFallback] = useState(false);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
 
     const load = () => {
@@ -279,7 +287,7 @@ export function useBrokerStatus(pollIntervalMs = 5000) {
       active = false;
       clearInterval(timer);
     };
-  }, [pollIntervalMs]);
+  }, [enabled, pollIntervalMs]);
 
   return { broker, isFallback };
 }

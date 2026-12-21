@@ -56,8 +56,8 @@ function DevicesContent({
 }) {
   const { devices, loading, error, isFallback, refresh } = useDevices(user);
   const { patients, refresh: refreshPatients } = usePatients(user);
-  const { broker } = useBrokerStatus();
   const isClinician = user.role === "clinician";
+  const { broker } = useBrokerStatus({ enabled: isClinician });
   const paired = devices.filter((d) => d.patientId);
   const available = devices.filter((d) => !d.patientId);
   // Pairing needs the real backend; the offline roster is only a picture.
