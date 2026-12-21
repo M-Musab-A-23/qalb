@@ -6,7 +6,16 @@ services:
       - "1883:1883"   # MQTT
       - "9001:9001"   # MQTT over WebSockets
     volumes:
-      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/acl:/mosquitto/config/acl:ro
+      # Created by scripts/make-mqtt-passwd.sh (or .ps1) and git-ignored. Compose
+      # refuses to start if it is missing instead of creating a directory.
+      - type: bind
+        source: ./mosquitto/passwd
+        target: /mosquitto/config/passwd
+        read_only: true
+        bind:
+          create_host_path: false
       - ./mosquitto/data:/mosquitto/data
       - ./mosquitto/log:/mosquitto/log
     restart: unless-stopped
