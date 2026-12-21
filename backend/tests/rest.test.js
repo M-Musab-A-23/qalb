@@ -589,6 +589,29 @@ test("GET /api/broker reports real subscriber status and connected device counts
   });
 });
 
+test("GET /api/broker is clinician-only: a patient gets 403", async () => {
+  const patientToken = signAccessToken(
+    { id: "demo-patient", role: "patient", patientId: "P-0042" },
+    SECRET,
+  );
+  let brokerStatusCalls = 0;
+  const app = createApp({
+    pool: createMockDbPool(),
+    brokerStatus: () => {
+      brokerStatusCalls += 1;
+      return { connected: true, brokerUrl: "mqtt://localhost:1883" };
+    },
+  });
+
+  await withServer(app, async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/broker`, {}, patientToken);
+    assert.equal(res.status, 403);
+    const body = await res.json();
+    assert.equal(body.brokerUrl, undefined);
+    assert.equal(brokerStatusCalls, 0);
+  });
+});
+
 test("GET /api/devices returns lastMessageSeconds: null when last_seen_at is NULL", async () => {
   const pool = {
     async query() {
