@@ -39,3 +39,12 @@ Topic: `qalb/patient/P-0042/ecg`
    ```bash
    mosquitto_sub -h broker.hivemq.com -p 1883 -t "qalb/patient/P-0042/ecg" -v
    ```
+
+## Broker credentials
+
+`src/main.cpp` has `MQTT_USERNAME` and `MQTT_PASSWORD` next to `MQTT_BROKER`.
+Both are empty by default and the device connects anonymously, which is what
+the public broker expects. To publish to a broker with authentication, such as
+the local Mosquitto in `platform/`, set them to the `qalb_device` user and the
+password you gave it, and point `MQTT_BROKER` at an address the simulator can
+reach (see "MQTT security" in the top-level README for the Wokwi options).
