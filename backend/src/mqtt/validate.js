@@ -1,3 +1,5 @@
+import { DEVICE_ID_PATTERN } from "./ids.js";
+
 const MIN_FS = 50;
 const MAX_FS = 5000;
 
@@ -6,6 +8,23 @@ export class MessageValidationError extends Error {
     super(message);
     this.name = "MessageValidationError";
   }
+}
+
+/**
+ * Validate a message's device_id against the same pattern the pairing route
+ * uses, so a device that can publish can also be paired (and vice versa).
+ */
+function parseDeviceId(value) {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new MessageValidationError("Missing or invalid 'device_id'");
+  }
+  const deviceId = value.trim();
+  if (!DEVICE_ID_PATTERN.test(deviceId)) {
+    throw new MessageValidationError(
+      "Invalid 'device_id': use 1-64 letters, digits, '.', '_', ':' or '-'",
+    );
+  }
+  return deviceId;
 }
 
 function isFiniteNumber(value) {
@@ -32,9 +51,7 @@ export function parseCleanEcgMessage(payload) {
     throw new MessageValidationError("Missing or invalid 'patient_id'");
   }
 
-  if (typeof data.device_id !== "string" || !data.device_id.trim()) {
-    throw new MessageValidationError("Missing or invalid 'device_id'");
-  }
+  const deviceId = parseDeviceId(data.device_id);
 
   if (!isFiniteNumber(data.fs) || data.fs < MIN_FS || data.fs > MAX_FS) {
     throw new MessageValidationError(
@@ -95,7 +112,7 @@ export function parseCleanEcgMessage(payload) {
 
   return {
     patientId: data.patient_id.trim(),
-    deviceId: data.device_id.trim(),
+    deviceId,
     ts,
     fs: Math.round(data.fs),
     seq: data.seq,
@@ -129,9 +146,7 @@ export function parseMlResultsMessage(payload) {
   if (typeof data.patient_id !== "string" || !data.patient_id.trim()) {
     throw new MessageValidationError("Missing or invalid 'patient_id'");
   }
-  if (typeof data.device_id !== "string" || !data.device_id.trim()) {
-    throw new MessageValidationError("Missing or invalid 'device_id'");
-  }
+  const deviceId = parseDeviceId(data.device_id);
 
   let ts;
   if (data.ts === undefined || data.ts === null) {
@@ -224,7 +239,7 @@ export function parseMlResultsMessage(payload) {
 
   return {
     patientId: data.patient_id.trim(),
-    deviceId: data.device_id.trim(),
+    deviceId,
     ts,
     streamId,
     meanHrBpm,
