@@ -1,10 +1,10 @@
 import express from "express";
 import { requireClinician } from "../auth/middleware.js";
 import { DISCLAIMER } from "../config.js";
+import { DEVICE_ID_PATTERN } from "../mqtt/ids.js";
 import { ApiError, asyncHandler } from "./utils.js";
 
 const DEVICE_OFFLINE_THRESHOLD_SECONDS = 15;
-const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
 
 const DEVICE_COLUMNS = `
   id,
