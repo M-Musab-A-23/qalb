@@ -84,6 +84,11 @@ paired to a patient in the database (Devices page, clinicians only); an ESP32
 that is not paired shows up under "Available devices" and its data is not
 stored until a clinician pairs it.
 
+| Role | Sees | Pages |
+|---|---|---|
+| Clinician | All patients, all alerts, all devices, broker status, device pairing | Overview, Live monitor, Analyze ECG, History, Patients, Alerts, Devices, Settings |
+| Patient | Only their own device, their own alerts and their own analyses | Overview, Live monitor, Analyze ECG, History, Alerts, Devices, Settings |
+
 Verify health: `curl http://localhost:4000/health`
 
 ### 4. Start the frontend (`frontend/`, port `3000`)
