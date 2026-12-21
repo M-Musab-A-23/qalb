@@ -55,6 +55,9 @@ psql -U postgres -c "CREATE USER qalb WITH PASSWORD 'qalb';"
 psql -U postgres -c "CREATE DATABASE qalb OWNER qalb;"
 ```
 
+Or start the `postgres` service from `platform/docker-compose.yml`, which
+creates exactly this user and database (see "Run everything locally" below).
+
 ### 2. Start the ML inference service (`ml/`, port `8000`)
 
 ```bash
@@ -114,7 +117,7 @@ npm run dev                     # web portal on http://localhost:3000
   pip install -r requirements.txt
   python main.py
   ```
-- **Local Mosquitto broker (`platform/`)**: `cd platform && docker compose up -d` (exposes `1883` and `9001`; by default `firmware/`, `edge/`, and `backend/.env.example` use `broker.hivemq.com:1883`).
+- **Local Mosquitto broker (`platform/`)**: create the MQTT users, then `cd platform && docker compose up -d` (exposes `1883` and `9001`, authentication required; see "MQTT security" below). `backend/.env.example` and `edge/.env.example` point at this broker; the firmware and the code defaults still use the public `broker.hivemq.com:1883`.
 - **Firmware (`firmware/`)**: build with `pio run -d firmware` and start the simulation from `firmware/diagram.json` in Wokwi.
 
 ### Running tests
