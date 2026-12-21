@@ -8,11 +8,32 @@ import {
 } from "./validate.js";
 
 /**
+ * Options for mqtt.connect(). Credentials are added only when a username is
+ * set, so without MQTT_USERNAME the client connects anonymously as before.
+ */
+export function buildConnectOptions({ clientId, username = null, password = null }) {
+  const options = {
+    clientId,
+    reconnectPeriod: 3000,
+    connectTimeout: 10_000,
+  };
+  if (username) {
+    options.username = username;
+    if (password) {
+      options.password = password;
+    }
+  }
+  return options;
+}
+
+/**
  * Connect to MQTT broker, subscribe to cleaned ECG batches (and optionally ML results),
  * validate, and store in PostgreSQL.
  */
 export function startMqttSubscriber({
   brokerUrl,
+  username = null,
+  password = null,
   topic,
   mlResultsTopic = null,
   pool,
@@ -22,11 +43,10 @@ export function startMqttSubscriber({
   onMlResultsPersisted = null,
   onDeviceSeen = null,
 }) {
-  const client = connectFn(brokerUrl, {
-    clientId: `qalb-backend-${process.pid}`,
-    reconnectPeriod: 3000,
-    connectTimeout: 10_000,
-  });
+  const client = connectFn(
+    brokerUrl,
+    buildConnectOptions({ clientId: `qalb-backend-${process.pid}`, username, password }),
+  );
 
   let connected = false;
   // Log pairing problems once per device instead of on every batch.
@@ -41,7 +61,9 @@ export function startMqttSubscriber({
 
   client.on("connect", () => {
     connected = true;
-    logger.log(`[mqtt] Connected to ${brokerUrl}; subscribing to ${topic}`);
+    logger.log(
+      `[mqtt] Connected to ${brokerUrl} ${username ? `as ${username}` : "anonymously"}; subscribing to ${topic}`,
+    );
     client.subscribe(topic, { qos: 0 }, (err) => {
       if (err) {
         logger.error(`[mqtt] Subscribe error for ${topic}: ${err.message}`);

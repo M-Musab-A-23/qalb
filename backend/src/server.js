@@ -26,6 +26,8 @@ httpServer.on("request", app);
 
 mqttSub = startMqttSubscriber({
   brokerUrl: config.mqttBrokerUrl,
+  username: config.mqttUsername,
+  password: config.mqttPassword,
   topic: config.mqttTopicEcgClean,
   mlResultsTopic: config.mqttTopicMlResults,
   pool,
