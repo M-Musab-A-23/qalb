@@ -2,6 +2,10 @@
 
 Python edge processor that subscribes to raw ECG batches from `qalb/patient/+/ecg` on the HiveMQ public broker (`broker.hivemq.com:1883`), validates and buffers 360 Hz samples, reuses `qalb_ml.preprocess` (`clean_signal`, `resample`) for baseline removal + 0.5–40 Hz band-pass filtering, downsamples to 120 Hz for dashboard visualization, and publishes to `qalb/patient/<patient_id>/ecg/clean`.
 
+Each stream is buffered separately per `(device_id, patient_id)`: two devices
+that claim the same patient never share a buffer, sequence tracking, boot ID or
+ML window.
+
 ## Setup
 
 ```bash
