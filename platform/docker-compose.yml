@@ -20,6 +20,25 @@ services:
       - ./mosquitto/log:/mosquitto/log
     restart: unless-stopped
 
+  postgres:
+    image: postgres:16
+    container_name: qalb-postgres
+    environment:
+      # Matches DATABASE_URL in backend/.env.example. Local development only.
+      POSTGRES_USER: qalb
+      POSTGRES_PASSWORD: qalb
+      POSTGRES_DB: qalb
+    ports:
+      - "5432:5432"
+    volumes:
+      - qalb-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qalb -d qalb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   # Fallback IoT platform. Uncomment if the custom backend is not ready.
   # thingsboard:
   #   image: thingsboard/tb-postgres
@@ -27,3 +46,6 @@ services:
   #   ports:
   #     - "8080:9090"
   #   restart: unless-stopped
+
+volumes:
+  qalb-postgres-data:
