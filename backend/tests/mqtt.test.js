@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -10,6 +11,7 @@ import {
   parseCleanEcgMessage,
   parseMlResultsMessage,
 } from "../src/mqtt/validate.js";
+import { startMqttSubscriber } from "../src/mqtt/subscriber.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -296,4 +298,130 @@ test("MQTT validators enforce the shared device id pattern", () => {
       assert.equal(DEVICE_ID_PATTERN.test(invalid.trim()), false);
     }
   }
+});
+
+test("subscriber stores and broadcasts one device's batches in arrival order", async () => {
+  class FakeMqttClient extends EventEmitter {
+    subscribe(_topic, _opts, cb) {
+      cb?.(null);
+    }
+    end(_force, _opts, cb) {
+      cb?.();
+    }
+  }
+  const fakeMqtt = new FakeMqttClient();
+
+  // The first batch to arrive is the slowest to persist, the last the fastest.
+  // Without per-device ordering they would finish in reverse.
+  const delayBySeq = { 0: 40, 1: 25, 2: 10, 3: 0 };
+  const persistedOrder = [];
+  let nextId = 1;
+  const fakePool = {
+    async connect() {
+      return {
+        async query(sql, params = []) {
+          if (sql.includes("INSERT INTO devices")) {
+            return { rowCount: 1, rows: [{ patient_id: "P-0042", last_seen_at: new Date() }] };
+          }
+          if (sql.includes("INSERT INTO ecg_batches")) {
+            const seq = params[4];
+            await new Promise((resolve) => setTimeout(resolve, delayBySeq[seq] ?? 0));
+            persistedOrder.push(`${params[1]}:${seq}`);
+            return { rowCount: 1, rows: [{ id: nextId++ }] };
+          }
+          return { rowCount: 0, rows: [] };
+        },
+        release() {},
+      };
+    },
+  };
+
+  const broadcastOrder = [];
+  const sub = startMqttSubscriber({
+    brokerUrl: "mqtt://fake:1883",
+    topic: "qalb/patient/+/ecg/clean",
+    pool: fakePool,
+    logger: { log() {}, warn() {}, error() {} },
+    connectFn: () => fakeMqtt,
+    onBatchPersisted: (batch) => broadcastOrder.push(`${batch.deviceId}:${batch.seq}`),
+  });
+
+  const message = (deviceId, seq) =>
+    Buffer.from(
+      JSON.stringify({
+        patient_id: "P-0042",
+        device_id: deviceId,
+        ts: 1730000000000 + seq,
+        fs: 120,
+        seq,
+        samples: [0.1, 0.2],
+      }),
+    );
+
+  for (const seq of [0, 1, 2, 3]) {
+    fakeMqtt.emit("message", "qalb/patient/P-0042/ecg/clean", message("ESP32-01", seq));
+  }
+  // A second device is not held up behind the first one's slow batch.
+  fakeMqtt.emit("message", "qalb/patient/P-0042/ecg/clean", message("ESP32-02", 3));
+
+  await sub.idle();
+  await sub.close();
+
+  const arrival = ["ESP32-01:0", "ESP32-01:1", "ESP32-01:2", "ESP32-01:3"];
+  assert.deepEqual(persistedOrder.filter((k) => k.startsWith("ESP32-01")), arrival);
+  assert.deepEqual(broadcastOrder.filter((k) => k.startsWith("ESP32-01")), arrival);
+  assert.equal(persistedOrder[0], "ESP32-02:3");
+  assert.equal(broadcastOrder.length, 5);
+});
+
+test("subscriber keeps processing a device's queue after one message fails", async () => {
+  const fakeMqtt = new EventEmitter();
+  fakeMqtt.subscribe = (_t, _o, cb) => cb?.(null);
+  fakeMqtt.end = (_f, _o, cb) => cb?.();
+
+  let calls = 0;
+  const fakePool = {
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql.includes("INSERT INTO devices")) {
+            calls += 1;
+            if (calls === 1) throw new Error("database hiccup");
+            return { rowCount: 1, rows: [{ patient_id: "P-0042", last_seen_at: new Date() }] };
+          }
+          if (sql.includes("INSERT INTO ecg_batches")) {
+            return { rowCount: 1, rows: [{ id: calls }] };
+          }
+          return { rowCount: 0, rows: [] };
+        },
+        release() {},
+      };
+    },
+  };
+  const errors = [];
+  const broadcast = [];
+  const sub = startMqttSubscriber({
+    brokerUrl: "mqtt://fake:1883",
+    topic: "qalb/patient/+/ecg/clean",
+    pool: fakePool,
+    logger: { log() {}, warn() {}, error: (m) => errors.push(m) },
+    connectFn: () => fakeMqtt,
+    onBatchPersisted: (batch) => broadcast.push(batch.seq),
+  });
+
+  for (const seq of [0, 1]) {
+    fakeMqtt.emit(
+      "message",
+      "qalb/patient/P-0042/ecg/clean",
+      Buffer.from(
+        JSON.stringify({ patient_id: "P-0042", device_id: "ESP32-01", fs: 120, seq, samples: [0.1] }),
+      ),
+    );
+  }
+  await sub.idle();
+  await sub.close();
+
+  assert.deepEqual(broadcast, [1]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /database hiccup/);
 });
