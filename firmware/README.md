@@ -1,13 +1,30 @@
 # Firmware (Wokwi ESP32)
 
-Simulated wearable that replays a 10-second MIT-BIH record 233 ECG sample (`360 Hz`) from flash (`PROGMEM`) and publishes `90`-sample JSON batches every `250 ms` over MQTT to a public broker (`broker.hivemq.com:1883`).
+Simulated wearable that replays a 10-second real ECG recording (`360 Hz`, `mV`) from flash (`PROGMEM`) and publishes `90`-sample JSON batches every `250 ms` over MQTT to a public broker (`broker.hivemq.com:1883`).
 
 ## Project Files
 
 - `platformio.ini` — PlatformIO `esp32dev` (Arduino) config with `PubSubClient` (`MQTT_MAX_PACKET_SIZE=2048`) and `ArduinoJson` v7.
 - `src/main.cpp` — Non-blocking Wi-Fi (`Wokwi-GUEST`), NTP time sync, MQTT reconnect, and `250 ms` ECG batch publisher.
-- `include/ecg_sample.h` — 3,600 samples (`10 s` @ `360 Hz`) extracted from `ml/samples/sample_ventricular_233.csv`.
+- `include/ecg_sample.h` — Generated `PROGMEM` waveform array (currently `10 s` / `3,600` samples from `data/raw/chfdb/chf01`, resampled `250 Hz -> 360 Hz`, `mV`).
 - `diagram.json` & `wokwi.toml` — Wokwi ESP32 DevKit v1 schematic + status LED on GPIO 2.
+
+## Generate `include/ecg_sample.h`
+
+Use `ml/generate_ecg_header.py` from the repository root to extract a segment from `data/raw/mitdb` (`360 Hz`) or `data/raw/chfdb` (`250 Hz -> 360 Hz`) and write `firmware/include/ecg_sample.h`:
+
+```bash
+# List available recordings in mitdb and chfdb
+ml/.venv/bin/python ml/generate_ecg_header.py --list
+
+# Generate from CHFDB (250 Hz resampled to 360 Hz, mV)
+ml/.venv/bin/python ml/generate_ecg_header.py --dataset chfdb --record chf01 --start 60 --duration 10
+
+# Generate from MIT-BIH (360 Hz, default lead MLII)
+ml/.venv/bin/python ml/generate_ecg_header.py --dataset mitdb --record 233 --start 0 --duration 10
+```
+
+Optional flags: `--lead <name>` (override default channel), `--clean` (apply baseline removal + `0.5–40 Hz` band-pass before export; leave off for raw replay since `edge/processor.py` cleans downstream), and `--output <path>`.
 
 ## Payload Format
 
@@ -28,8 +45,9 @@ Topic: `qalb/patient/P-0042/ecg`
 
 1. **Build with PlatformIO** (from `firmware/`):
    ```bash
-   pio run
+   cd firmware && ../edge/.venv/bin/pio run
    ```
+   (If `pio` is on your `PATH`, `pio run` works identically.)
 2. **Run in Wokwi (VS Code)**:
    - Install the **Wokwi Simulator** extension.
    - Open `firmware/diagram.json` and click **Start Simulation** (uses `.pio/build/esp32dev/firmware.bin` via `wokwi.toml`).
