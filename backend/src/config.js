@@ -17,6 +17,9 @@ export function loadConfig(env = process.env) {
       env.DATABASE_URL ?? "postgresql://qalb:qalb@localhost:5432/qalb",
     corsOrigin: env.CORS_ORIGIN ?? "http://localhost:3000",
     mqttBrokerUrl: env.MQTT_BROKER_URL ?? "mqtt://broker.hivemq.com:1883",
+    // Optional broker credentials. Unset (or empty) means connect anonymously.
+    mqttUsername: env.MQTT_USERNAME?.trim() || null,
+    mqttPassword: env.MQTT_PASSWORD || null,
     mqttTopicEcgClean:
       env.MQTT_TOPIC_ECG_CLEAN ?? "qalb/patient/+/ecg/clean",
     mqttTopicMlResults:
