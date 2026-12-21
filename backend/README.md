@@ -18,6 +18,7 @@ Node.js (ES modules) Express + PostgreSQL + MQTT + Socket.IO backend for QALB.
   - `GET /api/patients`, `GET /api/patients/:id`, `GET /api/patients/:id/ecg/latest`, `GET /api/patients/:id/ecg/history`
   - `GET /api/alerts`, `PATCH /api/alerts/:id/acknowledge`
   - `GET /api/devices`, `PUT /api/devices/:id/pairing` (clinician)
+  - `GET /api/broker` (clinician): subscriber connection state, broker URL and device counts
   - `GET /api/analyses` (own; `?patientId=` for analyses about a patient you may see), `GET /api/analyses/:id`, `POST /api/analyses` (owner = caller), `DELETE /api/analyses/:id` (owner only), `DELETE /api/analyses` (clear your own)
 - **Socket.IO v4 Gateway (`src/realtime/socket.js`)**: Room subscriptions (`patient:<id>`, `clinician:all`) broadcasting `samples`, `device`, `status`, `beats`, `alert`, and `alert:acknowledged` events.
 
