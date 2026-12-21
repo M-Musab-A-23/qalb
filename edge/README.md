@@ -25,6 +25,9 @@ Optional environment variables:
 - `MQTT_BROKER` (default: `broker.hivemq.com`)
 - `MQTT_PORT` (default: `1883`)
 - `MQTT_TOPIC` (default: `qalb/patient/+/ecg`)
+- `MQTT_USERNAME`, `MQTT_PASSWORD` (default: unset, connect anonymously). Set
+  them for a broker with authentication, such as the local Mosquitto in
+  `platform/` (user `qalb_edge`).
 - `LOG_LEVEL` (default: `INFO`)
 
 ## Test
