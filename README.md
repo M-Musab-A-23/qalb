@@ -78,6 +78,10 @@ npm run seed                    # demo patients, paired devices and the two demo
 npm start                       # starts REST API + Socket.IO on http://localhost:4000
 ```
 
+To clear stored ECG batches, alerts and analyses (keeps patients, devices and
+users), run `npm run db:clean -- --yes`. Without `--yes` it only prints what it
+would delete.
+
 Accounts live in the backend. Sign-in, the demo buttons and every API call need
 the backend running; the demo buttons work after `npm run seed`. A device is
 paired to a patient in the database (Devices page, clinicians only); an ESP32

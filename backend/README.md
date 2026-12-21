@@ -51,3 +51,11 @@ Node.js (ES modules) Express + PostgreSQL + MQTT + Socket.IO backend for QALB.
    ```bash
    npm test
    ```
+7. Clear telemetry and history (optional). `npm run db:clean` only prints what
+   would be deleted (`analyses`, `ecg_batches`, `alerts`, plus the
+   `ecg_batches.id` sequence) and exits without touching the database. To
+   really delete, confirm with `--yes`:
+   ```bash
+   npm run db:clean -- --yes
+   ```
+   Schema, migrations, patients, devices and users are kept.
