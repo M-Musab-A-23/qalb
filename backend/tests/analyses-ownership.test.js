@@ -3,7 +3,7 @@ import test from "node:test";
 import { createApp } from "../src/app.js";
 import { call, createMemoryPool, SECRET, tokens, withServer } from "./helpers/fixtures.js";
 
-// Task 8: every analysis has an owner; "clear" removes only your own.
+// Analysis ownership: every analysis has an owner; "clear" removes only your own.
 
 test("analyses are owned: list, read, delete and clear only touch the caller's own", async () => {
   const mem = createMemoryPool();

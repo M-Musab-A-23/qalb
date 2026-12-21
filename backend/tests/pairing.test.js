@@ -17,7 +17,7 @@ import {
   withServer,
 } from "./helpers/fixtures.js";
 
-// Task 2: the database, not the MQTT message, decides which patient owns a device.
+// Device pairing: the database, not the MQTT message, decides which patient owns a device.
 
 test("only clinicians can pair, register or unpair devices", async () => {
   const mem = createMemoryPool();

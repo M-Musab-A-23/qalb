@@ -9,7 +9,7 @@ import { signAccessToken, verifyAccessToken } from "../src/auth/tokens.js";
 import { createSocketGateway } from "../src/realtime/socket.js";
 import { call, createMemoryPool, SECRET, tokens, waitFor, withServer } from "./helpers/fixtures.js";
 
-// Task 1: server-side accounts, tokens on every route, per-patient scoping.
+// Accounts: server-side accounts, tokens on every route, per-patient scoping.
 
 test("scrypt hashes verify only the right password and reject malformed hashes", async () => {
   const hash = await hashPassword("correct horse");
