@@ -14,6 +14,11 @@ static const char* WIFI_PASSWORD = "";
 static const char* MQTT_BROKER = "broker.hivemq.com";
 static const uint16_t MQTT_PORT = 1883;
 static const char* MQTT_TOPIC = "qalb/patient/P-0042/ecg";
+// Optional broker credentials. Leave both empty to connect anonymously (as the
+// public broker expects). Set them for a broker with authentication, such as
+// the local Mosquitto in platform/ (user qalb_device).
+static const char* MQTT_USERNAME = "";
+static const char* MQTT_PASSWORD = "";
 
 // Device & signal configuration
 static const char* PATIENT_ID = "P-0042";
@@ -82,7 +87,15 @@ static void attemptMqttReconnect() {
     Serial.print(" as ");
     Serial.println(clientId);
 
-    if (mqtt.connect(clientId.c_str())) {
+    bool connected;
+    if (MQTT_USERNAME[0] != '\0') {
+        const char* password = MQTT_PASSWORD[0] != '\0' ? MQTT_PASSWORD : nullptr;
+        connected = mqtt.connect(clientId.c_str(), MQTT_USERNAME, password);
+    } else {
+        connected = mqtt.connect(clientId.c_str());
+    }
+
+    if (connected) {
         Serial.print("[MQTT] Connected. Publishing to ");
         Serial.println(MQTT_TOPIC);
         digitalWrite(LED_PIN, HIGH);
