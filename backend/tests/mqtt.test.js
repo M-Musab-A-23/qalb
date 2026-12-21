@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { DEVICE_ID_PATTERN } from "../src/mqtt/ids.js";
 import { persistCleanEcgBatch, persistMlResults } from "../src/mqtt/ingest.js";
 import {
   MessageValidationError,
@@ -275,4 +276,24 @@ test("persistMlResults updates patient heart_rate/status and inserts mapped aler
   assert.equal(persisted.persistedAlerts[0].note, "93% confidence");
   assert.equal(persisted.persistedAlerts[0].source, "mqtt-edge");
   assert.equal(typeof persisted.persistedAlerts[0].createdAt, "string");
+});
+
+test("MQTT validators enforce the shared device id pattern", () => {
+  const cleanPayload = (deviceId) =>
+    JSON.stringify({ patient_id: "P-0042", device_id: deviceId, fs: 120, seq: 0, samples: [0.1] });
+  const mlPayload = (deviceId) => JSON.stringify({ patient_id: "P-0042", device_id: deviceId });
+
+  for (const valid of ["ESP32-01", "dev.1_a:b-c", "x".repeat(64)]) {
+    assert.equal(parseCleanEcgMessage(cleanPayload(valid)).deviceId, valid);
+    assert.equal(parseMlResultsMessage(mlPayload(valid)).deviceId, valid);
+    assert.equal(DEVICE_ID_PATTERN.test(valid), true);
+  }
+
+  for (const invalid of ["ESP32 01", "ESP32-\u00e9", "\u5fc3\u96fb\u56f3", "x".repeat(65), "", "   ", 42, null]) {
+    assert.throws(() => parseCleanEcgMessage(cleanPayload(invalid)), MessageValidationError);
+    assert.throws(() => parseMlResultsMessage(mlPayload(invalid)), MessageValidationError);
+    if (typeof invalid === "string") {
+      assert.equal(DEVICE_ID_PATTERN.test(invalid.trim()), false);
+    }
+  }
 });
