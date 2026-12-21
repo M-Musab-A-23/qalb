@@ -17,6 +17,24 @@ import { createPool } from "./pool.js";
  */
 export const CLEANUP_TABLES = ["analyses", "ecg_batches", "alerts"];
 
+export const CONFIRM_FLAG = "--yes";
+
+/** True when the command line explicitly confirms the cleanup. */
+export function isCleanupConfirmed(argv = process.argv.slice(2)) {
+  return argv.includes(CONFIRM_FLAG);
+}
+
+/** What the script will delete and how to confirm it, printed before anything runs. */
+export function describeCleanup() {
+  return [
+    "[cleanup] This permanently deletes every row in these tables:",
+    ...CLEANUP_TABLES.map((table) => `[cleanup]   - ${table}`),
+    "[cleanup] and resets the ecg_batches.id sequence to 1.",
+    "[cleanup] Schema, migrations, patients, devices and users are kept.",
+    `[cleanup] To confirm, run: npm run db:clean -- ${CONFIRM_FLAG}`,
+  ].join("\n");
+}
+
 export async function cleanupDatabase(pool) {
   const client = await pool.connect();
   const deleted = {};
@@ -52,7 +70,11 @@ const isMain =
   Boolean(process.argv[1]) &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-if (isMain) {
+if (isMain && !isCleanupConfirmed()) {
+  console.log(describeCleanup());
+  console.log("[cleanup] Nothing was deleted.");
+  process.exitCode = 1;
+} else if (isMain) {
   const config = loadConfig();
   const pool = createPool(config.databaseUrl);
   try {
