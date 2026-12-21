@@ -6,7 +6,7 @@ Simulated wearable that replays a 10-second real ECG recording (`360 Hz`, `mV`) 
 
 - `platformio.ini` — PlatformIO `esp32dev` (Arduino) config with `PubSubClient` (`MQTT_MAX_PACKET_SIZE=2048`) and `ArduinoJson` v7.
 - `src/main.cpp` — Non-blocking Wi-Fi (`Wokwi-GUEST`), NTP time sync, MQTT reconnect, and `250 ms` ECG batch publisher.
-- `include/ecg_sample.h` — Generated `PROGMEM` waveform array (currently `10 s` / `3,600` samples from `data/raw/chfdb/chf01`, resampled `250 Hz -> 360 Hz`, `mV`).
+- `include/ecg_sample.h` — Generated `PROGMEM` waveform array (currently `10 s` / `3,600` samples from `data/raw/mitdb/233`, lead `MLII`, `1325s–1335s`, `360 Hz`, `mV`, matching the ventricular window in `ml/samples/sample_ventricular_233.csv`).
 - `diagram.json` & `wokwi.toml` — Wokwi ESP32 DevKit v1 schematic + status LED on GPIO 2.
 
 ## Generate `include/ecg_sample.h`
@@ -17,11 +17,11 @@ Use `ml/generate_ecg_header.py` from the repository root to extract a segment fr
 # List available recordings in mitdb and chfdb
 ml/.venv/bin/python ml/generate_ecg_header.py --list
 
+# Regenerate the default demo window from MIT-BIH 233 (360 Hz, lead MLII, matches ml/samples/sample_ventricular_233.csv)
+ml/.venv/bin/python ml/generate_ecg_header.py --dataset mitdb --record 233 --start 1325 --duration 10
+
 # Generate from CHFDB (250 Hz resampled to 360 Hz, mV)
 ml/.venv/bin/python ml/generate_ecg_header.py --dataset chfdb --record chf01 --start 60 --duration 10
-
-# Generate from MIT-BIH (360 Hz, default lead MLII)
-ml/.venv/bin/python ml/generate_ecg_header.py --dataset mitdb --record 233 --start 0 --duration 10
 ```
 
 Optional flags: `--lead <name>` (override default channel), `--clean` (apply baseline removal + `0.5–40 Hz` band-pass before export; leave off for raw replay since `edge/processor.py` cleans downstream), and `--output <path>`.
