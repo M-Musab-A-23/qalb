@@ -1,4 +1,4 @@
--- Task 2: The database, not the device's MQTT message, decides which patient
+-- Device pairing: the database, not the device's MQTT message, decides which patient
 -- owns a device. devices.patient_id IS NULL means "available, not paired".
 -- Existing rows keep their current patient so running deployments keep working.
 

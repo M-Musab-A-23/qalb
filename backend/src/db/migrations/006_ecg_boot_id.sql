@@ -1,4 +1,4 @@
--- Task 5: Allow ESP32 reboots to reuse seq numbers by scoping uniqueness with boot_id and ts.
+-- Allow ESP32 reboots to reuse seq numbers by scoping uniqueness with boot_id and ts.
 
 ALTER TABLE ecg_batches
   ADD COLUMN IF NOT EXISTS boot_id TEXT NOT NULL DEFAULT '';

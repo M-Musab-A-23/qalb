@@ -1,4 +1,4 @@
--- Task 1: Server-side accounts. Passwords are stored only as scrypt hashes.
+-- Server-side accounts table. Passwords are stored only as scrypt hashes.
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,

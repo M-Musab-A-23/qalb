@@ -1,4 +1,4 @@
--- Task 8: Every saved analysis belongs to the account that created it.
+-- Analysis ownership: every saved analysis belongs to the account that created it.
 -- Rows saved before this migration have no owner; they stay in the table but
 -- no account can see or delete them through the API.
 
