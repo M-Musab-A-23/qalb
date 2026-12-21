@@ -9,7 +9,7 @@ function Waiting() {
   return (
     <div
       role="status"
-      className="flex min-h-dvh items-center justify-center text-sm text-[var(--color-text-secondary)]"
+      className="flex min-h-[50dvh] flex-1 items-center justify-center text-sm text-[var(--color-text-secondary)]"
     >
       Loading your account
     </div>
@@ -19,6 +19,10 @@ function Waiting() {
 /**
  * Keeps signed-out visitors out of the app and sends signed-in users away
  * from pages their role may not open.
+ *
+ * Use it inside a page, not around {children} in a layout: a layout must
+ * render its children on the server or Next.js drops the page segment from
+ * instant-navigation validation.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const { ready, user } = useAuth();
