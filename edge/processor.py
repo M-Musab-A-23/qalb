@@ -124,11 +124,20 @@ def parse_ecg_message(payload: bytes | str) -> EcgMessage:
     )
 
 
+StreamKey = tuple[str, str]
+"""(device_id, patient_id): one buffer per device per claimed patient."""
+
+
 @dataclass
 class PatientBuffer:
-    """Rolling 360 Hz buffer per patient, retaining raw samples for future ML inference."""
+    """Rolling 360 Hz buffer for one device's stream for one patient.
+
+    Buffers are keyed by (device_id, patient_id), so two devices that claim the
+    same patient never mix their samples, sequence numbers or boot IDs.
+    """
 
     patient_id: str
+    device_id: str = ""
     max_samples: int = int(DEFAULT_BUFFER_SECONDS * FS)
     samples_360: deque[float] = field(init=False)
     last_seq: int | None = None
@@ -143,8 +152,9 @@ class PatientBuffer:
         """Append 360 Hz samples and return the number of skipped sequence numbers (if any)."""
         if boot_id is not None and self.boot_id is not None and boot_id != self.boot_id:
             logger.info(
-                "[BUFFER] patient=%s device rebooted (boot_id %s -> %s); resetting seq tracking",
+                "[BUFFER] patient=%s device=%s rebooted (boot_id %s -> %s); resetting seq tracking",
                 self.patient_id,
+                self.device_id,
                 self.boot_id,
                 boot_id,
             )
@@ -156,16 +166,18 @@ class PatientBuffer:
         if self.last_seq is not None and seq > self.last_seq + 1:
             dropped = seq - self.last_seq - 1
             logger.warning(
-                "[BUFFER] patient=%s sequence gap: expected %d, got %d (%d dropped)",
+                "[BUFFER] patient=%s device=%s sequence gap: expected %d, got %d (%d dropped)",
                 self.patient_id,
+                self.device_id,
                 self.last_seq + 1,
                 seq,
                 dropped,
             )
         elif self.last_seq is not None and seq <= self.last_seq:
             logger.warning(
-                "[BUFFER] patient=%s non-monotonic seq=%d (last=%d)",
+                "[BUFFER] patient=%s device=%s non-monotonic seq=%d (last=%d)",
                 self.patient_id,
+                self.device_id,
                 seq,
                 self.last_seq,
             )
@@ -211,23 +223,44 @@ class EdgeProcessor:
         self.ml_window_seconds = ml_window_seconds
         self.ml_alert_cooldown_seconds = ml_alert_cooldown_seconds
         self.clock_fn = clock_fn
-        self.buffers: dict[str, PatientBuffer] = {}
-        self._last_ml_at: dict[str, float] = {}
-        self._last_beat_sample: dict[str, int] = {}
-        self._last_alert_at: dict[tuple[str, str], float] = {}
+        # All per-stream state is keyed by (device_id, patient_id).
+        self.buffers: dict[StreamKey, PatientBuffer] = {}
+        self._last_ml_at: dict[StreamKey, float] = {}
+        self._last_beat_sample: dict[StreamKey, int] = {}
+        self._last_alert_at: dict[tuple[str, str, str], float] = {}
 
-    def get_buffer(self, patient_id: str) -> PatientBuffer:
-        buf = self.buffers.get(patient_id)
+    def get_buffer(self, patient_id: str, device_id: str = "") -> PatientBuffer:
+        key = (device_id, patient_id)
+        buf = self.buffers.get(key)
         if buf is None:
-            buf = PatientBuffer(patient_id=patient_id, max_samples=self.max_samples)
-            self.buffers[patient_id] = buf
-            logger.info("[BUFFER] Created rolling buffer for patient=%s (max=%d samples @ %d Hz)",
-                        patient_id, self.max_samples, FS)
+            buf = PatientBuffer(patient_id=patient_id, device_id=device_id, max_samples=self.max_samples)
+            self.buffers[key] = buf
+            logger.info("[BUFFER] Created rolling buffer for patient=%s device=%s (max=%d samples @ %d Hz)",
+                        patient_id, device_id, self.max_samples, FS)
         return buf
 
-    def get_inference_window(self, patient_id: str, seconds: float = DEFAULT_BUFFER_SECONDS) -> np.ndarray:
-        """Expose original 360 Hz buffered samples for future ML inference."""
-        buf = self.buffers.get(patient_id)
+    def get_inference_window(
+        self,
+        patient_id: str,
+        seconds: float = DEFAULT_BUFFER_SECONDS,
+        *,
+        device_id: str | None = None,
+    ) -> np.ndarray:
+        """Expose original 360 Hz buffered samples for future ML inference.
+
+        With ``device_id`` the window comes from that device's buffer. Without
+        it, the patient must have exactly one device stream (the usual case);
+        with several, pass ``device_id`` to choose one.
+        """
+        if device_id is not None:
+            buf = self.buffers.get((device_id, patient_id))
+        else:
+            matches = [b for (_dev, pid), b in self.buffers.items() if pid == patient_id]
+            if len(matches) > 1:
+                raise ValueError(
+                    f"patient {patient_id!r} has {len(matches)} device streams; pass device_id"
+                )
+            buf = matches[0] if matches else None
         if buf is None:
             return np.empty(0, dtype=np.float64)
         return buf.raw_window(seconds=seconds)
@@ -239,14 +272,15 @@ class EdgeProcessor:
         # Normalize incoming stream to 360 Hz if device uses another sampling rate.
         batch_360 = resample(msg.samples, msg.fs, FS) if abs(msg.fs - FS) >= 1e-9 else msg.samples
 
-        buf = self.get_buffer(msg.patient_id)
+        buf = self.get_buffer(msg.patient_id, msg.device_id)
         buf.append(batch_360, msg.seq, boot_id=msg.boot_id)
         batch_start = buf.total_received - len(batch_360)
 
         if len(buf.samples_360) < self.min_filter_samples:
             logger.info(
-                "[BUFFER] Priming patient=%s (%d/%d samples)",
+                "[BUFFER] Priming patient=%s device=%s (%d/%d samples)",
                 msg.patient_id,
+                msg.device_id,
                 len(buf.samples_360),
                 self.min_filter_samples,
             )
@@ -284,13 +318,14 @@ class EdgeProcessor:
         if self.ml_infer_fn is None or len(buf.samples_360) < self.min_ml_samples:
             return None
 
+        stream = (msg.device_id, msg.patient_id)
         now = self.clock_fn()
-        last_at = self._last_ml_at.get(msg.patient_id)
+        last_at = self._last_ml_at.get(stream)
         if last_at is not None and (now - last_at) < self.ml_interval_seconds:
             return None
 
         # Record attempt time first so a down ML service is not hammered on every 250 ms packet.
-        self._last_ml_at[msg.patient_id] = now
+        self._last_ml_at[stream] = now
         window = buf.raw_window(seconds=self.ml_window_seconds)
         try:
             result = self.ml_infer_fn(window, float(FS))
@@ -299,14 +334,14 @@ class EdgeProcessor:
             return None
 
         window_start_sample = buf.total_received - len(window)
-        last_beat = self._last_beat_sample.get(msg.patient_id, -(10**12))
+        last_beat = self._last_beat_sample.get(stream, -(10**12))
         new_beats: list[dict[str, Any]] = []
         for beat in result.get("beats", []):
             abs_sample = window_start_sample + int(beat["sample"])
             if abs_sample <= last_beat + BEAT_REFRACTORY_SAMPLES:
                 continue
             last_beat = abs_sample
-            self._last_beat_sample[msg.patient_id] = abs_sample
+            self._last_beat_sample[stream] = abs_sample
             new_beats.append({
                 "sample": abs_sample,
                 "time_s": round(abs_sample / FS, 3),
@@ -317,7 +352,7 @@ class EdgeProcessor:
         deduped_alerts: list[dict[str, Any]] = []
         for alert in result.get("alerts", []):
             alert_type = str(alert.get("type", ""))
-            key = (msg.patient_id, alert_type)
+            key = (msg.device_id, msg.patient_id, alert_type)
             prev_alert_at = self._last_alert_at.get(key)
             if prev_alert_at is not None and (now - prev_alert_at) < self.ml_alert_cooldown_seconds:
                 continue
