@@ -129,6 +129,97 @@ cd ml && pytest                 # ML unit/API tests (MIT-BIH tests skip if data/
 cd edge && .venv/bin/pytest -v  # Edge processor tests
 ```
 
+## Run everything locally
+
+Everything runs on your machine: Mosquitto and PostgreSQL in Docker, the
+services from source. Commands are for bash; PowerShell equivalents are in
+the comments.
+
+1. **Create the MQTT users** (the broker will not start without the password
+   file, so this comes before `docker compose up`):
+   ```bash
+   cd platform
+   ./scripts/make-mqtt-passwd.sh          # PowerShell: .\scripts\make-mqtt-passwd.ps1
+   ```
+2. **Start Mosquitto and PostgreSQL**:
+   ```bash
+   docker compose up -d                   # still in platform/
+   docker compose ps                      # wait until postgres is "healthy"
+   ```
+3. **Copy the .env files**:
+   ```bash
+   cp backend/.env.example backend/.env           # PowerShell: Copy-Item backend/.env.example backend/.env
+   cp edge/.env.example edge/.env
+   cp frontend/.env.example frontend/.env.local
+   ```
+   Set `MQTT_PASSWORD` in `backend/.env` (user `qalb_backend`) and
+   `edge/.env` (user `qalb_edge`) to the passwords from step 1.
+4. **Generate `JWT_SECRET`** (32+ characters) and put it in `backend/.env`:
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
+   ```
+5. **Migrate and seed the database**:
+   ```bash
+   cd backend
+   npm install
+   npm run migrate
+   npm run seed
+   ```
+6. **Start the services**, each in its own terminal:
+   ```bash
+   cd backend && npm start                                     # :4000
+   cd ml && pip install -r requirements.txt && uvicorn api:app --port 8000
+   cd edge && python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt && python main.py
+   #   PowerShell: .\.venv\Scripts\Activate.ps1
+   cd frontend && npm install && npm run dev                   # :3000
+   ```
+7. Open http://localhost:3000 and use a demo account. ECG reaches the backend
+   once a device publishes to the local broker as `qalb_device` (see the Wokwi
+   note below); until then the live monitor can use the ML replay.
+
+## MQTT security
+
+The public broker (`broker.hivemq.com`) needs no account, so anyone can read
+or publish on `qalb/...` topics. The local Mosquitto in `platform/` refuses
+anonymous clients and gives each component only the topics it uses:
+
+| User | Used by | Publishes | Subscribes |
+|---|---|---|---|
+| `qalb_device` | ESP32 firmware | `qalb/patient/+/ecg` | none |
+| `qalb_edge` | `edge/` | `qalb/patient/+/ecg/clean`, `qalb/patient/+/ml/results` | `qalb/patient/+/ecg` |
+| `qalb_backend` | `backend/` | none | `qalb/patient/+/ecg/clean`, `qalb/patient/+/ml/results` |
+
+**Create the users**: run `platform/scripts/make-mqtt-passwd.sh` (or `.ps1` on
+Windows). It runs `mosquitto_passwd` inside the Mosquitto image and writes the
+git-ignored `platform/mosquitto/passwd`. Re-run it to change passwords, then
+`docker compose restart mosquitto`.
+
+**Run with authentication**: set `MQTT_USERNAME` and `MQTT_PASSWORD` in
+`backend/.env` and `edge/.env` (the `.env.example` files already name the
+users). For the firmware, set `MQTT_USERNAME` / `MQTT_PASSWORD` next to
+`MQTT_BROKER` in `firmware/src/main.cpp`. When `MQTT_USERNAME` is empty, each
+component connects anonymously exactly as before.
+
+**Public broker alternative**: set `MQTT_BROKER_URL=mqtt://broker.hivemq.com:1883`
+(backend) and `MQTT_BROKER=broker.hivemq.com` (edge) and leave `MQTT_USERNAME`
+empty. This is also what the code uses when no `.env` is present. The device,
+edge and backend must all use the same broker.
+
+**Wokwi note**: the simulated ESP32 does not run on your machine's network, so
+`localhost` in the firmware is not your computer. The firmware keeps
+`broker.hivemq.com` as its default. To send its data to the local Mosquitto,
+either:
+
+- use **Wokwi's private IoT gateway**: run the Wokwi gateway on your machine
+  and enable it for the simulation (see Wokwi's ESP32 networking docs), then
+  set `MQTT_BROKER = "host.wokwi.internal"` and the `qalb_device` credentials
+  in `firmware/src/main.cpp`; or
+- use a **broker address the simulator can reach**: a hosted broker with
+  authentication, or your local Mosquitto exposed through a tunnel or port
+  forward. Set `MQTT_BROKER` (and `MQTT_PORT`) to that address and the device
+  credentials in the firmware, and point the edge and backend at the same
+  broker. Do not expose a broker to the internet without authentication.
+
 ## Team
 
 | Member | Role |
