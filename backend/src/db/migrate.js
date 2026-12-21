@@ -16,6 +16,8 @@ export async function runMigrations(pool, migrationsDir = DEFAULT_MIGRATIONS_DIR
   `);
 
   const entries = await fs.readdir(migrationsDir);
+  // Filename order; the numeric prefix is an ordering key and gaps are fine.
+  // Each file is recorded by its full name, never by its number.
   const files = entries.filter((name) => name.endsWith(".sql")).sort();
   const applied = [];
 
