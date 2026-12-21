@@ -31,6 +31,10 @@ Node.js (ES modules) Express + PostgreSQL + MQTT + Socket.IO backend for QALB.
    Set `JWT_SECRET` (required, at least 32 characters; the server refuses to start without it):
    `node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"`.
    Adjust `DATABASE_URL`, `CORS_ORIGIN`, `MQTT_BROKER_URL`, `MQTT_TOPIC_ECG_CLEAN`, and `MQTT_TOPIC_ML_RESULTS` as needed.
+   `MQTT_USERNAME` and `MQTT_PASSWORD` are optional: when `MQTT_USERNAME` is
+   empty the subscriber connects anonymously (for example to
+   `mqtt://broker.hivemq.com:1883`); set both for the local Mosquitto in
+   `platform/` (user `qalb_backend`).
 2. Install dependencies:
    ```bash
    npm install
