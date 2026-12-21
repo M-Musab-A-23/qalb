@@ -121,6 +121,100 @@ class TestBuffering:
         assert math.isclose(out3["t0_s"] - out2["t0_s"], 90 / 360.0, abs_tol=1e-4)
 
 
+class TestMultipleDevicesSamePatient:
+    """Two devices claiming one patient keep separate buffers and seq/boot state."""
+
+    def test_interleaved_batches_do_not_mix(self) -> None:
+        published: list[tuple[str, dict]] = []
+        processor = EdgeProcessor(
+            publish_fn=lambda t, p: published.append((t, json.loads(p))),
+            min_filter_samples=270,
+        )
+
+        for seq in range(4):
+            processor.process_message(_make_payload(device_id="ESP32-01", seq=seq, samples=[1.0] * 90))
+            processor.process_message(_make_payload(device_id="ESP32-02", seq=seq, samples=[2.0] * 90))
+
+        assert set(processor.buffers) == {("ESP32-01", "P-0042"), ("ESP32-02", "P-0042")}
+        buf_a = processor.buffers[("ESP32-01", "P-0042")]
+        buf_b = processor.buffers[("ESP32-02", "P-0042")]
+        assert buf_a.device_id == "ESP32-01" and buf_b.device_id == "ESP32-02"
+        assert buf_a.total_received == buf_b.total_received == 360
+        assert buf_a.last_seq == buf_b.last_seq == 3
+        assert buf_a.stream_id != buf_b.stream_id
+        assert np.all(processor.get_inference_window("P-0042", device_id="ESP32-01") == 1.0)
+        assert np.all(processor.get_inference_window("P-0042", device_id="ESP32-02") == 2.0)
+
+        # Each device's t0_s advances on its own timeline, not the combined one.
+        by_device: dict[str, list[dict]] = {}
+        for _topic, payload in published:
+            by_device.setdefault(payload["device_id"], []).append(payload)
+        for device_id, payloads in by_device.items():
+            assert [p["t0_s"] for p in payloads] == [180 / 360.0, 270 / 360.0], device_id
+            assert len({p["stream_id"] for p in payloads}) == 1
+
+    def test_interleaving_reports_no_false_sequence_problems(self, caplog) -> None:
+        processor = EdgeProcessor(publish_fn=lambda _t, _p: None)
+        with caplog.at_level("WARNING", logger="qalb.edge"):
+            for seq in range(3):
+                processor.process_message(_make_payload(device_id="ESP32-01", seq=seq))
+                processor.process_message(_make_payload(device_id="ESP32-02", seq=seq + 100))
+        assert not any(
+            "non-monotonic" in rec.message or "sequence gap" in rec.message for rec in caplog.records
+        )
+
+    def test_boot_tracking_is_per_device(self) -> None:
+        processor = EdgeProcessor(publish_fn=lambda _t, _p: None)
+        payload = json.loads(_make_payload(device_id="ESP32-01", seq=10))
+        payload["boot_id"] = "boot-a"
+        processor.process_message(json.dumps(payload))
+        payload_b = json.loads(_make_payload(device_id="ESP32-02", seq=5))
+        payload_b["boot_id"] = "boot-x"
+        processor.process_message(json.dumps(payload_b))
+
+        # Device 1 reboots; device 2's boot id and seq are untouched.
+        payload["boot_id"] = "boot-b"
+        payload["seq"] = 0
+        processor.process_message(json.dumps(payload))
+
+        buf_a = processor.buffers[("ESP32-01", "P-0042")]
+        buf_b = processor.buffers[("ESP32-02", "P-0042")]
+        assert (buf_a.boot_id, buf_a.last_seq) == ("boot-b", 0)
+        assert (buf_b.boot_id, buf_b.last_seq) == ("boot-x", 5)
+
+    def test_ml_windows_come_from_one_device_only(self) -> None:
+        windows: list[np.ndarray] = []
+
+        def fake_infer(window: np.ndarray, _fs: float) -> dict:
+            windows.append(window.copy())
+            return {"beats": [], "alerts": []}
+
+        processor = EdgeProcessor(
+            publish_fn=lambda _t, _p: None,
+            ml_infer_fn=fake_infer,
+            min_ml_seconds=1.0,
+            clock_fn=lambda: 0.0,
+        )
+        for seq in range(4):
+            processor.process_message(_make_payload(device_id="ESP32-01", seq=seq, samples=[1.0] * 90))
+            processor.process_message(_make_payload(device_id="ESP32-02", seq=seq, samples=[2.0] * 90))
+
+        # One window per device (the throttle is per device too), never mixed.
+        assert len(windows) == 2
+        assert {float(w[0]) for w in windows} == {1.0, 2.0}
+        assert all(len(set(w.tolist())) == 1 for w in windows)
+
+    def test_inference_window_needs_device_when_patient_has_several(self) -> None:
+        processor = EdgeProcessor(publish_fn=lambda _t, _p: None)
+        processor.process_message(_make_payload(device_id="ESP32-01", seq=0))
+        assert len(processor.get_inference_window("P-0042")) == 90
+        processor.process_message(_make_payload(device_id="ESP32-02", seq=0))
+        with pytest.raises(ValueError):
+            processor.get_inference_window("P-0042")
+        assert len(processor.get_inference_window("P-0042", device_id="ESP32-02")) == 90
+        assert len(processor.get_inference_window("P-9999")) == 0
+
+
 class TestEdgeProcessing:
     def test_priming_then_clean_120hz_publish(self) -> None:
         published: list[tuple[str, dict]] = []
