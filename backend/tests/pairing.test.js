@@ -71,6 +71,20 @@ test("only clinicians can pair, register or unpair devices", async () => {
     });
     assert.equal(badId.status, 400);
 
+    const tooLong = await call(base, `/api/devices/${"x".repeat(65)}/pairing`, {
+      token: tokens.clinician,
+      method: "PUT",
+      body: { patientId: "P-0042" },
+    });
+    assert.equal(tooLong.status, 400);
+
+    const unicodeId = await call(base, `/api/devices/${encodeURIComponent("ESP32-\u00e9")}/pairing`, {
+      token: tokens.clinician,
+      method: "PUT",
+      body: { patientId: "P-0042" },
+    });
+    assert.equal(unicodeId.status, 400);
+
     const unknownUnpair = await call(base, "/api/devices/NOPE/pairing", {
       token: tokens.clinician,
       method: "PUT",
